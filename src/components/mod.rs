@@ -190,7 +190,7 @@ const TB: u64 = 1_000_000_000_000;
 /// Floor applied to chart y-axes so they are never zero-height when idle.
 pub(crate) const MIN_CHART_FLOOR: u64 = 1_024;
 
-/// Rows scrolled per PageUp / PageDown keypress in list and table components.
+/// Fallback page-scroll step before a component's first render.
 pub(crate) const PAGE_SCROLL: usize = 10;
 
 /// Format a byte rate with the "/s" suffix, for axis labels and sparkline annotations.

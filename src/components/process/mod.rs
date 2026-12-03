@@ -95,6 +95,8 @@ pub struct ProcessComponent {
     raw: std::sync::Arc<ProcSnapshot>,
     displayed: Vec<ProcessEntry>,
     table_state: TableState,
+    /// Rows to move per page key, derived from the last rendered table height.
+    page_scroll: usize,
     filter: ProcessFilter,
     sort_col: SortColumn,
     sort_dir: SortDir,
@@ -144,6 +146,7 @@ impl Default for ProcessComponent {
             }),
             displayed: Vec::new(),
             table_state,
+            page_scroll: PAGE_SCROLL,
             filter: ProcessFilter::None,
             sort_col: SortColumn::default(),
             sort_dir: SortDir::default(),
@@ -431,7 +434,7 @@ impl Component for ProcessComponent {
                     let next = self
                         .table_state
                         .selected()
-                        .map(|i| i + PAGE_SCROLL)
+                        .map(|i| i + self.page_scroll)
                         .unwrap_or(0)
                         .min(self.displayed.len().saturating_sub(1));
                     self.table_state.select(Some(next));
@@ -441,7 +444,7 @@ impl Component for ProcessComponent {
                     let prev = self
                         .table_state
                         .selected()
-                        .map(|i| i.saturating_sub(PAGE_SCROLL))
+                        .map(|i| i.saturating_sub(self.page_scroll))
                         .unwrap_or(0);
                     self.table_state.select(Some(prev));
                     return Ok(Some(Action::Render));
@@ -912,6 +915,9 @@ impl ProcessComponent {
     /// only these rows are built, instead of formatting every process each
     /// frame.
     fn visible_range(&mut self, body_height: usize) -> std::ops::Range<usize> {
+        // Keep one row of context between pages, while still allowing movement
+        // when the viewport is only one row high.
+        self.page_scroll = body_height.saturating_sub(1).max(1);
         let len = self.displayed.len();
         let mut offset = self.table_state.offset().min(len.saturating_sub(1));
         if let Some(sel) = self.table_state.selected() {
@@ -1415,6 +1421,33 @@ mod tests {
             Some(0),
             "PageUp must clamp at first row"
         );
+    }
+
+    #[test]
+    fn page_up_down_use_visible_row_count() {
+        let mut snap = ProcSnapshot::stub();
+        let base = snap.processes[0].clone();
+        snap.processes = (0..100)
+            .map(|i| ProcessEntry {
+                pid: i,
+                name: format!("proc{i}"),
+                ..base.clone()
+            })
+            .collect();
+
+        let mut comp = ProcessComponent::default();
+        comp.update(&Action::ProcUpdate(snap.into())).unwrap();
+        comp.table_state.select(Some(0));
+
+        // 43 total rows - 2 border - 1 header = 40 visible process rows.
+        let mut terminal = Terminal::new(TestBackend::new(100, 43)).unwrap();
+        terminal.draw(|f| comp.draw(f, f.area()).unwrap()).unwrap();
+
+        comp.handle_key_event(key_code(KeyCode::PageDown)).unwrap();
+        assert_eq!(comp.table_state.selected(), Some(39));
+
+        comp.handle_key_event(key_code(KeyCode::PageUp)).unwrap();
+        assert_eq!(comp.table_state.selected(), Some(0));
     }
 
     #[test]

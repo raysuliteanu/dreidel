@@ -41,6 +41,8 @@ pub struct NetComponent {
     focus_key: char,
     latest: Option<NetSnapshot>,
     list_state: ListState,
+    /// Rows to move per page key, derived from the last rendered list height.
+    page_scroll: usize,
     /// Per-interface ring buffers: (tx_bytes_per_sec, rx_bytes_per_sec).
     history: HashMap<String, (VecDeque<u64>, VecDeque<u64>)>,
     /// Aggregate TX/RX history: sum of all interface rates per tick.
@@ -63,6 +65,7 @@ impl NetComponent {
             focus_key,
             latest: None,
             list_state: ListState::default(),
+            page_scroll: PAGE_SCROLL,
             history: HashMap::new(),
             agg_history: (VecDeque::new(), VecDeque::new()),
             view: ListView::List,
@@ -223,13 +226,14 @@ impl Component for NetComponent {
                     }
                     KeyCode::PageUp => {
                         let i = self.list_state.selected().unwrap_or(0);
-                        self.list_state.select(Some(i.saturating_sub(PAGE_SCROLL)));
+                        self.list_state
+                            .select(Some(i.saturating_sub(self.page_scroll)));
                         return Ok(Some(Action::Render));
                     }
                     KeyCode::PageDown => {
                         let i = self.list_state.selected().unwrap_or(0);
                         self.list_state
-                            .select(Some((i + PAGE_SCROLL).min(len.saturating_sub(1))));
+                            .select(Some((i + self.page_scroll).min(len.saturating_sub(1))));
                         return Ok(Some(Action::Render));
                     }
                     KeyCode::Enter => {
@@ -420,6 +424,7 @@ impl NetComponent {
             Constraint::Fill(1),
         ])
         .split(inner);
+        self.page_scroll = (layout[3].height as usize).saturating_sub(1).max(1);
 
         if chart_h > 0 {
             self.draw_compact_chart(frame, layout[0]);
@@ -1139,6 +1144,26 @@ mod tests {
             Some(0),
             "PageUp must clamp at first item"
         );
+    }
+
+    #[test]
+    fn page_up_down_use_visible_row_count() {
+        let mut snap = NetSnapshot::stub();
+        snap.interfaces = (0..100).map(|i| interface(&format!("eth{i}"))).collect();
+
+        let mut comp = NetComponent::default();
+        comp.update(&Action::NetUpdate(snap)).unwrap();
+        comp.list_state.select(Some(0));
+
+        // 48 total rows - 2 border - 4 chart - 1 separator - 1 header = 40.
+        let mut terminal = Terminal::new(TestBackend::new(100, 48)).unwrap();
+        terminal.draw(|f| comp.draw(f, f.area()).unwrap()).unwrap();
+
+        comp.handle_key_event(key(KeyCode::PageDown)).unwrap();
+        assert_eq!(comp.list_state.selected(), Some(39));
+
+        comp.handle_key_event(key(KeyCode::PageUp)).unwrap();
+        assert_eq!(comp.list_state.selected(), Some(0));
     }
 
     #[test]

@@ -41,6 +41,8 @@ pub struct DiskComponent {
     focus_key: char,
     latest: Option<DiskSnapshot>,
     list_state: ListState,
+    /// Rows to move per page key, derived from the last rendered list height.
+    page_scroll: usize,
     /// Per-device ring buffers: (read_bytes_per_sec, write_bytes_per_sec).
     history: HashMap<String, (VecDeque<u64>, VecDeque<u64>)>,
     view: ListView,
@@ -61,6 +63,7 @@ impl DiskComponent {
             focus_key,
             latest: None,
             list_state: ListState::default(),
+            page_scroll: PAGE_SCROLL,
             history: HashMap::new(),
             view: ListView::List,
             filter: String::new(),
@@ -188,13 +191,14 @@ impl Component for DiskComponent {
                     }
                     KeyCode::PageUp => {
                         let i = self.list_state.selected().unwrap_or(0);
-                        self.list_state.select(Some(i.saturating_sub(PAGE_SCROLL)));
+                        self.list_state
+                            .select(Some(i.saturating_sub(self.page_scroll)));
                         return Ok(Some(Action::Render));
                     }
                     KeyCode::PageDown => {
                         let i = self.list_state.selected().unwrap_or(0);
                         self.list_state
-                            .select(Some((i + PAGE_SCROLL).min(len.saturating_sub(1))));
+                            .select(Some((i + self.page_scroll).min(len.saturating_sub(1))));
                         return Ok(Some(Action::Render));
                     }
                     KeyCode::Enter => {
@@ -377,6 +381,7 @@ impl DiskComponent {
 
         // Header row + list area
         let chunks = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).split(inner);
+        self.page_scroll = (chunks[1].height as usize).saturating_sub(1).max(1);
 
         let accent_bold = Style::new()
             .fg(self.palette.accent)
@@ -923,6 +928,26 @@ mod tests {
             Some(0),
             "PageUp must clamp at first item"
         );
+    }
+
+    #[test]
+    fn page_up_down_use_visible_row_count() {
+        let snap = DiskSnapshot {
+            devices: (0..100).map(|i| device(&format!("sd{i}"))).collect(),
+        };
+        let mut comp = DiskComponent::default();
+        comp.update(&Action::DiskUpdate(snap)).unwrap();
+        comp.list_state.select(Some(0));
+
+        // 43 total rows - 2 border - 1 header = 40 visible device rows.
+        let mut terminal = Terminal::new(TestBackend::new(100, 43)).unwrap();
+        terminal.draw(|f| comp.draw(f, f.area()).unwrap()).unwrap();
+
+        comp.handle_key_event(key(KeyCode::PageDown)).unwrap();
+        assert_eq!(comp.list_state.selected(), Some(39));
+
+        comp.handle_key_event(key(KeyCode::PageUp)).unwrap();
+        assert_eq!(comp.list_state.selected(), Some(0));
     }
 
     #[test]

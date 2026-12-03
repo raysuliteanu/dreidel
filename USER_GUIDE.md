@@ -88,7 +88,7 @@ the [config file](#keybindings).
 | Key             | Action                                      | Mode        |
 | --------------- | ------------------------------------------- | ----------- |
 | `↑` / `↓`       | Scroll the per-core view up/down            | Normal      |
-| `PageUp` / `PageDown` | Scroll by 8 cores                     | Normal      |
+| `PageUp` / `PageDown` | Scroll by visible rows minus one      | Normal      |
 | `/`             | Enter filter mode                           | Normal      |
 | Any character   | Append to filter query                      | Filter mode |
 | `Backspace`     | Delete last filter character                | Filter mode |
@@ -100,7 +100,7 @@ the [config file](#keybindings).
 | Key             | Action                                                           | Mode        |
 | --------------- | ---------------------------------------------------------------- | ----------- |
 | `↑` / `↓`       | Move interface selection                                         | List        |
-| `PageUp` / `PageDown` | Jump 10 interfaces                                         | List        |
+| `PageUp` / `PageDown` | Jump by visible rows minus one                             | List        |
 | `Enter`         | Open per-interface graph (auto-enters fullscreen if not already) | List        |
 | `/`             | Enter filter mode                                                | List        |
 | Any character   | Append to filter query                                           | Filter mode |
@@ -114,7 +114,7 @@ the [config file](#keybindings).
 | Key             | Action                                                           | Mode        |
 | --------------- | ---------------------------------------------------------------- | ----------- |
 | `↑` / `↓`       | Move device selection                                            | List        |
-| `PageUp` / `PageDown` | Jump 10 devices                                            | List        |
+| `PageUp` / `PageDown` | Jump by visible rows minus one                             | List        |
 | `Enter`         | Open per-device graph (auto-enters fullscreen if not already)    | List        |
 | `/`             | Enter filter mode                                                | List        |
 | Any character   | Append to filter query                                           | Filter mode |
@@ -128,7 +128,7 @@ the [config file](#keybindings).
 | Key             | Action                                               | Mode         |
 | --------------- | ---------------------------------------------------- | ------------ |
 | `↑` / `↓`       | Move row selection                                   | List         |
-| `PageUp` / `PageDown` | Jump 10 rows                                   | List         |
+| `PageUp` / `PageDown` | Jump by visible rows minus one                 | List         |
 | `Enter`         | Open detailed process info                           | List         |
 | `Esc` / `q`     | Close detail / filter / kill dialog; or quit app     | Any          |
 | `/`             | Enter filter mode                                    | List         |

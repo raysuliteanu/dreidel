@@ -64,8 +64,8 @@ fn has_temps(snap: &CpuSnapshot) -> bool {
     }
 }
 
-/// Max cores shown in the compact sidebar slot; also the page-scroll step so
-/// one PageDown always advances by exactly one visible window.
+/// Max cores shown in the compact sidebar slot; also the initial page-scroll
+/// step before the first render establishes the actual viewport height.
 const COMPACT_MAX_CORES: usize = 8;
 
 fn core_color(idx: usize) -> Color {
@@ -97,6 +97,8 @@ pub struct CpuComponent {
     /// Per-core usage history (0.0–100.0). Oldest at front, newest at back.
     pub(crate) per_core_history: Vec<VecDeque<f64>>,
     scroll_offset: usize,
+    /// Rows to move per page key, derived from the last rendered chart height.
+    page_scroll: usize,
     state: CpuState,
     /// Active core-label filter. Empty = show all cores.
     filter: String,
@@ -116,6 +118,7 @@ impl Default for CpuComponent {
             latest: None,
             per_core_history: Vec::new(),
             scroll_offset: 0,
+            page_scroll: COMPACT_MAX_CORES,
             state: CpuState::Normal,
             filter: String::new(),
             focused: false,
@@ -477,10 +480,10 @@ impl Component for CpuComponent {
                 self.scroll_offset = (self.scroll_offset + 1).min(n - 1);
             }
             KeyCode::PageUp => {
-                self.scroll_offset = self.scroll_offset.saturating_sub(COMPACT_MAX_CORES);
+                self.scroll_offset = self.scroll_offset.saturating_sub(self.page_scroll);
             }
             KeyCode::PageDown if n > 0 => {
-                self.scroll_offset = (self.scroll_offset + COMPACT_MAX_CORES).min(n - 1);
+                self.scroll_offset = (self.scroll_offset + self.page_scroll).min(n - 1);
             }
             KeyCode::Char('/') => {
                 self.state = CpuState::FilterMode {
@@ -589,6 +592,7 @@ impl Component for CpuComponent {
         let filtered = self.filtered_cores();
         let n = filtered.len();
         let visible = chart_area.height as usize;
+        self.page_scroll = visible.saturating_sub(1).max(1);
         self.clamp_scroll(visible, n);
         let first = self.scroll_offset;
         let last = (first + visible).min(n);
@@ -705,6 +709,36 @@ mod tests {
             .unwrap();
         }
         assert!(comp.scroll_offset < comp.num_cores());
+    }
+
+    #[test]
+    fn page_up_down_use_visible_row_count() {
+        let snap = CpuSnapshot {
+            per_core: vec![0.0; 100],
+            frequency: vec![0; 100],
+            per_core_temp: vec![None; 100],
+            ..CpuSnapshot::stub()
+        };
+        let mut comp = CpuComponent::default();
+        comp.update(&Action::CpuUpdate(snap)).unwrap();
+
+        // 42 total rows - 2 border = 40 visible core rows.
+        let mut terminal = Terminal::new(TestBackend::new(60, 42)).unwrap();
+        terminal.draw(|f| comp.draw(f, f.area()).unwrap()).unwrap();
+
+        comp.handle_key_event(crossterm::event::KeyEvent::new(
+            KeyCode::PageDown,
+            crossterm::event::KeyModifiers::NONE,
+        ))
+        .unwrap();
+        assert_eq!(comp.scroll_offset, 39);
+
+        comp.handle_key_event(crossterm::event::KeyEvent::new(
+            KeyCode::PageUp,
+            crossterm::event::KeyModifiers::NONE,
+        ))
+        .unwrap();
+        assert_eq!(comp.scroll_offset, 0);
     }
 
     #[test]
