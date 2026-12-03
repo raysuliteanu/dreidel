@@ -9,7 +9,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use anyhow::Result;
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -199,6 +199,24 @@ impl Component for DiskComponent {
                         let i = self.list_state.selected().unwrap_or(0);
                         self.list_state
                             .select(Some((i + self.page_scroll).min(len.saturating_sub(1))));
+                        return Ok(Some(Action::Render));
+                    }
+                    KeyCode::Home => {
+                        let first = if key.modifiers.contains(KeyModifiers::CONTROL) {
+                            0
+                        } else {
+                            self.list_state.offset()
+                        };
+                        self.list_state.select(Some(first.min(len - 1)));
+                        return Ok(Some(Action::Render));
+                    }
+                    KeyCode::End => {
+                        let last = if key.modifiers.contains(KeyModifiers::CONTROL) {
+                            len - 1
+                        } else {
+                            (self.list_state.offset() + self.page_scroll).min(len - 1)
+                        };
+                        self.list_state.select(Some(last));
                         return Ok(Some(Action::Render));
                     }
                     KeyCode::Enter => {
@@ -947,6 +965,37 @@ mod tests {
         assert_eq!(comp.list_state.selected(), Some(39));
 
         comp.handle_key_event(key(KeyCode::PageUp)).unwrap();
+        assert_eq!(comp.list_state.selected(), Some(0));
+    }
+
+    #[test]
+    fn home_end_use_viewport_and_ctrl_uses_full_list() {
+        let snap = DiskSnapshot {
+            devices: (0..100).map(|i| device(&format!("sd{i}"))).collect(),
+        };
+        let mut comp = DiskComponent::default();
+        comp.update(&Action::DiskUpdate(snap)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(100, 43)).unwrap();
+
+        // Establish a 40-row viewport starting at row 11, with row 45 selected.
+        comp.list_state.select(Some(50));
+        terminal.draw(|f| comp.draw(f, f.area()).unwrap()).unwrap();
+        comp.list_state.select(Some(45));
+        terminal.draw(|f| comp.draw(f, f.area()).unwrap()).unwrap();
+        assert_eq!(comp.list_state.offset(), 11);
+
+        comp.handle_key_event(key(KeyCode::Home)).unwrap();
+        assert_eq!(comp.list_state.selected(), Some(11));
+
+        comp.handle_key_event(key(KeyCode::End)).unwrap();
+        assert_eq!(comp.list_state.selected(), Some(50));
+
+        comp.handle_key_event(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL))
+            .unwrap();
+        assert_eq!(comp.list_state.selected(), Some(99));
+
+        comp.handle_key_event(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL))
+            .unwrap();
         assert_eq!(comp.list_state.selected(), Some(0));
     }
 

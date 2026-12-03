@@ -10,7 +10,7 @@
 use std::collections::VecDeque;
 
 use anyhow::Result;
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -485,6 +485,22 @@ impl Component for CpuComponent {
             KeyCode::PageDown if n > 0 => {
                 self.scroll_offset = (self.scroll_offset + self.page_scroll).min(n - 1);
             }
+            KeyCode::Home => {
+                let first = if key.modifiers.contains(KeyModifiers::CONTROL) {
+                    0
+                } else {
+                    self.scroll_offset
+                };
+                self.scroll_offset = first;
+            }
+            KeyCode::End if n > 0 => {
+                let last = if key.modifiers.contains(KeyModifiers::CONTROL) {
+                    n - 1
+                } else {
+                    (self.scroll_offset + self.page_scroll).min(n - 1)
+                };
+                self.scroll_offset = last;
+            }
             KeyCode::Char('/') => {
                 self.state = CpuState::FilterMode {
                     input: self.filter.clone(),
@@ -736,6 +752,51 @@ mod tests {
         comp.handle_key_event(crossterm::event::KeyEvent::new(
             KeyCode::PageUp,
             crossterm::event::KeyModifiers::NONE,
+        ))
+        .unwrap();
+        assert_eq!(comp.scroll_offset, 0);
+    }
+
+    #[test]
+    fn home_end_use_viewport_and_ctrl_uses_full_list() {
+        let snap = CpuSnapshot {
+            per_core: vec![0.0; 100],
+            frequency: vec![0; 100],
+            per_core_temp: vec![None; 100],
+            ..CpuSnapshot::stub()
+        };
+        let mut comp = CpuComponent::default();
+        comp.update(&Action::CpuUpdate(snap)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(60, 42)).unwrap();
+
+        // The CPU panel's scroll offset is the first row of its 40-row viewport.
+        comp.scroll_offset = 11;
+        terminal.draw(|f| comp.draw(f, f.area()).unwrap()).unwrap();
+
+        comp.handle_key_event(crossterm::event::KeyEvent::new(
+            KeyCode::Home,
+            crossterm::event::KeyModifiers::NONE,
+        ))
+        .unwrap();
+        assert_eq!(comp.scroll_offset, 11);
+
+        comp.handle_key_event(crossterm::event::KeyEvent::new(
+            KeyCode::End,
+            crossterm::event::KeyModifiers::NONE,
+        ))
+        .unwrap();
+        assert_eq!(comp.scroll_offset, 50);
+
+        comp.handle_key_event(crossterm::event::KeyEvent::new(
+            KeyCode::End,
+            crossterm::event::KeyModifiers::CONTROL,
+        ))
+        .unwrap();
+        assert_eq!(comp.scroll_offset, 99);
+
+        comp.handle_key_event(crossterm::event::KeyEvent::new(
+            KeyCode::Home,
+            crossterm::event::KeyModifiers::CONTROL,
         ))
         .unwrap();
         assert_eq!(comp.scroll_offset, 0);

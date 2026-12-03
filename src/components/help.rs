@@ -24,7 +24,7 @@ use crate::{
 
 // Popup dimensions; inner area is (width-2) × (height-2) after the border.
 const POPUP_WIDTH: u16 = 62;
-const POPUP_HEIGHT: u16 = 34;
+const POPUP_HEIGHT: u16 = 40;
 
 #[derive(Debug)]
 pub struct HelpComponent {
@@ -129,6 +129,8 @@ impl Component for HelpComponent {
             kl('/', "filter", &key, &dim),
             kl("↑↓", "navigate", &key, &dim),
             kl("PgUD", "page", &key, &dim),
+            kl("Home/End", "viewport", &key, &dim),
+            kl("^Home/End", "all rows", &key, &dim),
         ];
         let disk_lines: Vec<Line> = vec![
             Line::from(Span::styled("Disk", section)),
@@ -136,6 +138,8 @@ impl Component for HelpComponent {
             kl('/', "filter", &key, &dim),
             kl("↑↓", "navigate", &key, &dim),
             kl("PgUD", "page", &key, &dim),
+            kl("Home/End", "viewport", &key, &dim),
+            kl("^Home/End", "all rows", &key, &dim),
         ];
 
         // --- Component grid: bottom row Process | Net ---
@@ -145,6 +149,8 @@ impl Component for HelpComponent {
             kl('/', "filter", &key, &dim),
             kl("↑↓", "navigate", &key, &dim),
             kl("PgUD", "page", &key, &dim),
+            kl("Home/End", "viewport", &key, &dim),
+            kl("^Home/End", "all rows", &key, &dim),
             kl('s', "cycle sort", &key, &dim),
             kl('S', "reverse sort", &key, &dim),
             kl('k', "kill", &key, &dim),
@@ -157,6 +163,8 @@ impl Component for HelpComponent {
             kl('/', "filter", &key, &dim),
             kl("↑↓", "navigate", &key, &dim),
             kl("PgUD", "page", &key, &dim),
+            kl("Home/End", "viewport", &key, &dim),
+            kl("^Home/End", "all rows", &key, &dim),
         ];
 
         // --- Footer ---
@@ -299,8 +307,8 @@ mod tests {
                 Some(Theme::Dark),
                 Theme::Dark,
             );
-            // Wide and tall enough to show the full popup (62×33) with margin.
-            let mut terminal = Terminal::new(TestBackend::new(68, 40)).unwrap();
+            // Wide and tall enough to show the full popup (62×40) with margin.
+            let mut terminal = Terminal::new(TestBackend::new(68, 46)).unwrap();
             terminal.draw(|f| comp.draw(f, f.area()).unwrap()).unwrap();
             assert_snapshot!("help_overlay", terminal.backend());
         });

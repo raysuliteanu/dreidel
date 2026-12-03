@@ -11,7 +11,7 @@ pub mod sort;
 pub mod tree;
 
 use anyhow::{Context, Result};
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -447,6 +447,26 @@ impl Component for ProcessComponent {
                         .map(|i| i.saturating_sub(self.page_scroll))
                         .unwrap_or(0);
                     self.table_state.select(Some(prev));
+                    return Ok(Some(Action::Render));
+                }
+                KeyCode::Home => {
+                    let first = if key.modifiers.contains(KeyModifiers::CONTROL) {
+                        0
+                    } else {
+                        self.table_state.offset()
+                    };
+                    self.table_state
+                        .select(Some(first.min(self.displayed.len().saturating_sub(1))));
+                    return Ok(Some(Action::Render));
+                }
+                KeyCode::End => {
+                    let last = if key.modifiers.contains(KeyModifiers::CONTROL) {
+                        self.displayed.len().saturating_sub(1)
+                    } else {
+                        (self.table_state.offset() + self.page_scroll)
+                            .min(self.displayed.len().saturating_sub(1))
+                    };
+                    self.table_state.select(Some(last));
                     return Ok(Some(Action::Render));
                 }
                 KeyCode::Enter => {
@@ -1447,6 +1467,44 @@ mod tests {
         assert_eq!(comp.table_state.selected(), Some(39));
 
         comp.handle_key_event(key_code(KeyCode::PageUp)).unwrap();
+        assert_eq!(comp.table_state.selected(), Some(0));
+    }
+
+    #[test]
+    fn home_end_use_viewport_and_ctrl_uses_full_list() {
+        let mut snap = ProcSnapshot::stub();
+        let base = snap.processes[0].clone();
+        snap.processes = (0..100)
+            .map(|i| ProcessEntry {
+                pid: i,
+                name: format!("proc{i}"),
+                ..base.clone()
+            })
+            .collect();
+
+        let mut comp = ProcessComponent::default();
+        comp.update(&Action::ProcUpdate(snap.into())).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(100, 43)).unwrap();
+
+        // Establish a 40-row viewport starting at row 11, with row 45 selected.
+        comp.table_state.select(Some(50));
+        terminal.draw(|f| comp.draw(f, f.area()).unwrap()).unwrap();
+        comp.table_state.select(Some(45));
+        terminal.draw(|f| comp.draw(f, f.area()).unwrap()).unwrap();
+        assert_eq!(comp.table_state.offset(), 11);
+
+        comp.handle_key_event(key_code(KeyCode::Home)).unwrap();
+        assert_eq!(comp.table_state.selected(), Some(11));
+
+        comp.handle_key_event(key_code(KeyCode::End)).unwrap();
+        assert_eq!(comp.table_state.selected(), Some(50));
+
+        comp.handle_key_event(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL))
+            .unwrap();
+        assert_eq!(comp.table_state.selected(), Some(99));
+
+        comp.handle_key_event(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL))
+            .unwrap();
         assert_eq!(comp.table_state.selected(), Some(0));
     }
 
