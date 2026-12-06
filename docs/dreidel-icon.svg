@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Golden dreidel with shin and nun</title>
+  <defs>
+    <linearGradient id="bg" x2="0%" y2="100%">
+      <stop stop-color="#1e293b"/>
+      <stop offset="1" stop-color="#0b1120"/>
+    </linearGradient>
+    <linearGradient id="front" x2="0%" y2="100%">
+      <stop stop-color="#fde68a"/>
+      <stop offset="1" stop-color="#fbbf24"/>
+    </linearGradient>
+    <linearGradient id="side" x2="100%" y2="0%">
+      <stop stop-color="#dc951e"/>
+      <stop offset="1" stop-color="#b66a13"/>
+    </linearGradient>
+    <linearGradient id="stem" x2="100%" y2="0%">
+      <stop stop-color="#ffecad"/>
+      <stop offset="1" stop-color="#d58b18"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+
+  <!-- Square top, two visible faces, and the faceted spinning point. -->
+  <path d="M108 171 226 125 404 157 286 203Z" fill="#ffe4a0"/>
+  <path d="M108 171 286 203V347L108 315Z" fill="url(#front)"/>
+  <path d="M286 203 404 157V301L286 347Z" fill="url(#side)"/>
+  <path d="M108 315 286 347 256 432Z" fill="#eaa219"/>
+  <path d="M286 347 404 301 256 432Z" fill="#a75c15"/>
+  <path d="M108 171 286 203 404 157" fill="none" stroke="#fff1bd" stroke-width="3" stroke-linejoin="round" opacity=".65"/>
+
+  <ellipse cx="253" cy="164" rx="29" ry="8" fill="#a75c15" opacity=".24"/>
+  <path d="M235 92a18 18 0 0 1 36 0v71c0 11-36 11-36 0Z" fill="url(#stem)"/>
+
+  <!-- Draw the letters on their respective planes without a font dependency. -->
+  <path transform="translate(196 257) skewY(10.2)" fill="none" stroke="#66340f" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"
+        d="M-42-37c1 46 10 75 40 75 31 0 43-26 45-75M1-37c0 27-6 43-29 51"/>
+  <path transform="translate(344 242) skewY(-21.3) scale(.68 1)" fill="none" stroke="#45250e" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"
+        d="M0-37c13 0 20 6 20 20v55h-42"/>
+</svg>
