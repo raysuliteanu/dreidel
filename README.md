@@ -1,5 +1,7 @@
 # dreidel
 
+<img src="docs/dreidel-icon.png" alt="Golden dreidel app icon" width="128" height="128">
+
 **A fast, keyboard-driven terminal system monitor for Linux and macOS that combines a
 clear dashboard layout with focused drill-down views for CPU, network, disk,
 and processes.**
