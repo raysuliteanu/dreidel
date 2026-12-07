@@ -387,6 +387,9 @@ an M4 Pro when done every 10 s, so expect several times that per refresh).
 Process snapshots combine cross-platform `sysinfo` fields (name, cmdline, RSS,
 virtual memory, start/runtime, executable path, cwd, root, user/group IDs,
 session ID, and cumulative disk I/O bytes) with platform-specific fields.
+On macOS, when `sysinfo` lacks a real UID, `libproc` queries
+`sysctl(KERN_PROC_PID)` as a fallback for both processes and thread entries;
+a failed lookup leaves the UID blank.
 The process detail modal currently surfaces the highest-value per-process fields in
 two columns: identity, CPU, memory, runtime, filesystem paths, scheduling,
 fault counters, context switches, descriptor count, and detailed I/O counters.

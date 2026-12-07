@@ -16,7 +16,7 @@ use libc::{
 use libproc::libproc::file_info::ListFDs;
 use libproc::libproc::task_info::TaskAllInfo;
 use libproc::libproc::thread_info::ThreadInfo;
-use libproc::proc_pid::{ListThreads, listpidinfo, pidinfo};
+use libproc::proc_pid::{ListThreads, kproc_info, listpidinfo, pidinfo};
 
 use crate::stats::snapshots::{CpuModes, CpuSnapshot, ProcessEntry, ProcessStatus};
 use sysinfo::System;
@@ -309,7 +309,17 @@ pub fn package_temp<'a>(sensors: impl IntoIterator<Item = (&'a str, Option<f32>)
         .map(|g| g.iter().sum::<f32>() / g.len() as f32)
 }
 
+fn fill_missing_uid(user: &mut String, pid: u32) {
+    if user.is_empty()
+        && let Ok(pid) = i32::try_from(pid)
+        && let Ok(info) = kproc_info(pid)
+    {
+        *user = info.ruid.to_string();
+    }
+}
+
 pub fn enrich_process_entry(entry: &mut ProcessEntry, pid: u32) {
+    fill_missing_uid(&mut entry.user, pid);
     let pid_i = pid as i32;
 
     // Task all info: nice, priority, tty from pbsd; threads, cpu times, faults,
@@ -354,8 +364,6 @@ pub fn enumerate_threads(sys: &System) -> Vec<ProcessEntry> {
         let pid = sysinfo_pid.as_u32();
         let pid_i = pid as i32;
         let proc_name = p.name().to_string_lossy();
-        let proc_user = p.user_id().map(|u| u.to_string()).unwrap_or_default();
-
         // Use the thread count from TaskAllInfo as the capacity hint; fall back to a
         // small default so we still attempt enumeration even without task info.
         let hint = pidinfo::<TaskAllInfo>(pid_i, 0)
@@ -365,6 +373,8 @@ pub fn enumerate_threads(sys: &System) -> Vec<ProcessEntry> {
         let Ok(tids) = listpidinfo::<ListThreads>(pid_i, hint) else {
             continue;
         };
+        let mut proc_user = p.user_id().map(|u| u.to_string()).unwrap_or_default();
+        fill_missing_uid(&mut proc_user, pid);
 
         // The first TID returned is the main thread; skip it to match Linux behaviour
         // where main-thread TID == PID and is excluded.
@@ -430,6 +440,43 @@ pub fn enumerate_threads(sys: &System) -> Vec<ProcessEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_process_uid_uses_kernel_process_info() {
+        // PID 0 is kernel_task; proc_pidinfo cannot access it, but sysctl can.
+        let mut entry = crate::stats::snapshots::ProcSnapshot::stub()
+            .processes
+            .remove(0);
+        entry.pid = 0;
+        entry.user.clear();
+        enrich_process_entry(&mut entry, 0);
+        assert_eq!(entry.user, "0");
+    }
+
+    #[test]
+    fn missing_uid_for_current_process_matches_real_uid() {
+        let mut entry = crate::stats::snapshots::ProcSnapshot::stub()
+            .processes
+            .remove(0);
+        entry.user.clear();
+        enrich_process_entry(&mut entry, std::process::id());
+        // SAFETY: getuid has no arguments or preconditions.
+        assert_eq!(entry.user, unsafe { libc::getuid() }.to_string());
+    }
+
+    #[test]
+    fn existing_uid_is_preserved_and_missing_pid_stays_blank() {
+        let mut entry = crate::stats::snapshots::ProcSnapshot::stub()
+            .processes
+            .remove(0);
+        entry.user = "12345".into();
+        enrich_process_entry(&mut entry, 0);
+        assert_eq!(entry.user, "12345");
+
+        entry.user.clear();
+        enrich_process_entry(&mut entry, i32::MAX as u32);
+        assert!(entry.user.is_empty());
+    }
 
     #[test]
     fn package_temp_averages_tdie_and_ignores_other_sensors() {

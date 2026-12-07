@@ -401,6 +401,10 @@ width:
 
 <!-- screenshot:process_list:end -->
 
+The UID column shows the process’s real user ID. On macOS, if the usual
+process lookup cannot provide it, Dreidel also tries the kernel lookup used
+by `ps`. The cell stays blank if neither lookup succeeds.
+
 **Sorting**
 
 Press `s` to cycle through sortable columns in left-to-right
