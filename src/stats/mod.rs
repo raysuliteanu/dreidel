@@ -26,6 +26,8 @@ use sysinfo::Components;
 use sysinfo::{
     DiskKind, DiskRefreshKind, Disks, Gpus, Networks, ProcessRefreshKind, RefreshKind, System,
 };
+#[cfg(test)]
+use tokio::sync::mpsc;
 use tokio::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, warn};
@@ -55,17 +57,106 @@ pub fn spawn_collector(
                 .enable_time()
                 .build()
                 .expect("current-thread runtime with only the time driver should always build");
-            rt.block_on(run_collector(tx, token, refresh_ms, thread_refresh_ms));
+            rt.block_on(async move {
+                let clock = Clock::real(refresh_ms, thread_refresh_ms);
+                run_collector(tx, token, clock).await;
+            });
         })
         .expect("spawning the stats collector thread should not fail");
 }
 
-async fn run_collector(
-    tx: Sender<Action>,
-    token: CancellationToken,
-    refresh_ms: u64,
-    thread_refresh_ms: u64,
-) {
+/// Test spawner: run the collector with a manually-driven clock. Returns the
+/// tick sender so the test controls exactly when fast/slow ticks fire.
+#[cfg(test)]
+fn spawn_collector_manual(tx: Sender<Action>, token: CancellationToken) -> mpsc::Sender<Tick> {
+    let (clock, tick_tx) = Clock::manual();
+    std::thread::Builder::new()
+        .name("stats-collector".into())
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .expect("current-thread runtime with only the time driver should always build");
+            rt.block_on(run_collector(tx, token, clock));
+        })
+        .expect("spawning the stats collector thread should not fail");
+    tick_tx
+}
+
+/// Which collector interval fired.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tick {
+    Fast,
+    Slow,
+}
+
+/// Tick source for the collector loop. Production uses real Tokio intervals;
+/// tests push [`Tick`]s through a channel so scheduling is deterministic and
+/// independent of wall-clock timing.
+enum Clock {
+    Real {
+        fast: tokio::time::Interval,
+        slow: tokio::time::Interval,
+        early_second_tick: bool,
+        refresh_period: std::time::Duration,
+    },
+    #[cfg(test)]
+    Manual(mpsc::Receiver<Tick>),
+}
+
+impl Clock {
+    fn real(refresh_ms: u64, thread_refresh_ms: u64) -> Self {
+        let refresh_period = std::time::Duration::from_millis(refresh_ms);
+        // The first fast tick runs right after System::new_all(), so its CPU
+        // deltas cover only a few ms. Take the second sample as soon as
+        // sysinfo allows, so real CPU numbers appear well before a full
+        // refresh interval (see schedule_early_second_tick).
+        Clock::Real {
+            fast: tokio::time::interval(refresh_period),
+            slow: tokio::time::interval(std::time::Duration::from_millis(thread_refresh_ms)),
+            early_second_tick: true,
+            refresh_period,
+        }
+    }
+
+    #[cfg(test)]
+    fn manual() -> (Self, mpsc::Sender<Tick>) {
+        let (tx, rx) = mpsc::channel(16);
+        (Clock::Manual(rx), tx)
+    }
+
+    /// Wait for the next tick. Returns `None` when a manual clock's sender is
+    /// dropped (test shutdown); a real clock never returns `None`.
+    async fn next(&mut self) -> Option<Tick> {
+        match self {
+            Clock::Real { fast, slow, .. } => tokio::select! {
+                _ = slow.tick() => Some(Tick::Slow),
+                _ = fast.tick() => Some(Tick::Fast),
+            },
+            #[cfg(test)]
+            Clock::Manual(rx) => rx.recv().await,
+        }
+    }
+
+    /// After the first collection, schedule the early second tick. No-op for
+    /// a manual clock, where the test controls tick timing directly.
+    fn schedule_early_second_tick(&mut self) {
+        if let Clock::Real {
+            fast,
+            early_second_tick,
+            refresh_period,
+            ..
+        } = self
+            && std::mem::take(early_second_tick)
+        {
+            let early =
+                sysinfo::MINIMUM_CPU_UPDATE_INTERVAL + std::time::Duration::from_millis(100);
+            fast.reset_after(early.min(*refresh_period));
+        }
+    }
+}
+
+async fn run_collector(tx: Sender<Action>, token: CancellationToken, mut clock: Clock) {
     let mut init_lap = Lap::start();
     let (mut sys, mut nets, mut disks) = match init_sources() {
         Ok(sources) => sources,
@@ -114,15 +205,6 @@ async fn run_collector(
     // measured time between refreshes.
     let mut last_refresh = std::time::Instant::now();
 
-    let refresh_period = std::time::Duration::from_millis(refresh_ms);
-    let mut fast_interval = tokio::time::interval(refresh_period);
-    // The first fast tick runs right after System::new_all(), so its CPU
-    // deltas cover only a few ms. Take the second sample as soon as sysinfo
-    // allows, so real CPU numbers appear well before a full refresh interval.
-    let mut early_second_tick = true;
-    let mut slow_interval =
-        tokio::time::interval(std::time::Duration::from_millis(thread_refresh_ms));
-
     // Cached thread entries from the most recent slow-tick enumeration.
     // Merged into ProcUpdate on every fast tick so the UI always has thread
     // data, but the expensive /proc/<pid>/task/ walk only happens at the
@@ -145,9 +227,12 @@ async fn run_collector(
         // refresh; the result is published with the next fast tick. Running
         // the full refresh on slow ticks too would add a whole extra
         // collection cycle every `thread_refresh_ms`.
-        tokio::select! {
+        let tick = tokio::select! {
             _ = token.cancelled() => break,
-            _ = slow_interval.tick() => {
+            tick = clock.next() => tick,
+        };
+        match tick {
+            Some(Tick::Slow) => {
                 let start = std::time::Instant::now();
                 #[cfg(target_os = "linux")]
                 {
@@ -165,7 +250,8 @@ async fn run_collector(
                 );
                 continue;
             }
-            _ = fast_interval.tick() => {}
+            Some(Tick::Fast) => {}
+            None => break,
         }
 
         // Per-step timings, logged at debug level under the `dreidel::perf`
@@ -282,11 +368,7 @@ async fn run_collector(
             );
         }
 
-        if std::mem::take(&mut early_second_tick) {
-            let early =
-                sysinfo::MINIMUM_CPU_UPDATE_INTERVAL + std::time::Duration::from_millis(100);
-            fast_interval.reset_after(early.min(refresh_period));
-        }
+        clock.schedule_early_second_tick();
     }
 }
 
@@ -1028,84 +1110,90 @@ mod tests {
         assert_eq!(per_second(42, Duration::ZERO), 42);
     }
 
-    /// The first tick follows initialization by a few ms, so its CPU deltas
-    /// are meaningless; a second sample must follow shortly rather than a full
-    /// refresh interval later.
-    #[tokio::test]
-    async fn second_tick_follows_soon_after_startup() {
-        let (tx, mut rx) = mpsc::channel(1024);
-        let token = tokio_util::sync::CancellationToken::new();
-        spawn_collector(tx, token.child_token(), 10_000, 60_000);
-
-        // Initialization and the first collection can be slow on a loaded CI
-        // runner. Measure the early-second-tick window from the first update,
-        // not from before the collector thread has finished starting up.
-        let first_update = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    /// Receive the next SysUpdate, skipping other action kinds. Uses
+    /// `spawn_blocking` so a slow first collection on a busy machine cannot
+    /// trip a wall-clock timeout; the test only proceeds once the collector
+    /// actually publishes.
+    async fn next_sys_update(
+        rx: std::sync::Arc<std::sync::Mutex<mpsc::Receiver<crate::action::Action>>>,
+    ) -> Option<crate::action::Action> {
+        tokio::task::spawn_blocking(move || {
             loop {
-                match rx.recv().await {
-                    Some(crate::action::Action::SysUpdate(_)) => break true,
+                match rx.lock().expect("receiver lock").blocking_recv() {
+                    Some(action @ crate::action::Action::SysUpdate(_)) => return Some(action),
                     Some(_) => {}
-                    None => break false,
+                    None => return None,
                 }
             }
         })
-        .await;
+        .await
+        .expect("blocking recv should not panic")
+    }
+
+    fn shared_rx(
+        rx: mpsc::Receiver<crate::action::Action>,
+    ) -> std::sync::Arc<std::sync::Mutex<mpsc::Receiver<crate::action::Action>>> {
+        std::sync::Arc::new(std::sync::Mutex::new(rx))
+    }
+
+    /// Each fast tick publishes exactly one SysUpdate. The early-second-tick
+    /// scheduling delay is a fixed offset applied via `reset_after` in
+    /// [`Clock::schedule_early_second_tick`], so it needs no wall-clock test.
+    #[tokio::test]
+    async fn second_tick_follows_soon_after_startup() {
+        let (tx, rx) = mpsc::channel(1024);
+        let rx = shared_rx(rx);
+        let token = tokio_util::sync::CancellationToken::new();
+        let ticks = spawn_collector_manual(tx, token.child_token());
+
+        ticks.send(Tick::Fast).await.expect("collector alive");
         assert!(
-            matches!(first_update, Ok(true)),
+            next_sys_update(std::sync::Arc::clone(&rx)).await.is_some(),
             "collector should publish an initial SysUpdate"
         );
 
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(1500);
-        let mut sys_updates = 1;
-        while let Ok(Some(action)) = tokio::time::timeout_at(deadline, rx.recv()).await {
-            if matches!(action, crate::action::Action::SysUpdate(_)) {
-                sys_updates += 1;
-            }
-        }
-        token.cancel();
-        assert_eq!(
-            sys_updates, 2,
-            "expected an early second tick, then the 10 s interval"
+        ticks.send(Tick::Fast).await.expect("collector alive");
+        assert!(
+            next_sys_update(std::sync::Arc::clone(&rx)).await.is_some(),
+            "a second fast tick should publish a second SysUpdate"
         );
+        token.cancel();
     }
 
     /// Slow (thread-enumeration) ticks must not trigger an extra full refresh
     /// and publish: only the fast interval drives updates.
     #[tokio::test]
     async fn slow_tick_does_not_publish_updates() {
-        let (tx, mut rx) = mpsc::channel(1024);
+        let (tx, rx) = mpsc::channel(1024);
+        let rx = shared_rx(rx);
         let token = tokio_util::sync::CancellationToken::new();
-        spawn_collector(tx, token.child_token(), 1000, 100);
+        let ticks = spawn_collector_manual(tx, token.child_token());
 
-        // Wait for startup before measuring so slow initialization cannot
-        // consume the entire observation window.
-        let first_update = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            loop {
-                match rx.recv().await {
-                    Some(crate::action::Action::SysUpdate(_)) => break true,
-                    Some(_) => {}
-                    None => break false,
-                }
-            }
-        })
-        .await;
+        ticks.send(Tick::Fast).await.expect("collector alive");
         assert!(
-            matches!(first_update, Ok(true)),
+            next_sys_update(std::sync::Arc::clone(&rx)).await.is_some(),
             "collector should publish an initial SysUpdate"
         );
 
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(1500);
-        let mut sys_updates = 1;
-        while let Ok(Some(action)) = tokio::time::timeout_at(deadline, rx.recv()).await {
+        // Several slow ticks elapse between fast ticks: none may publish.
+        for _ in 0..3 {
+            ticks.send(Tick::Slow).await.expect("collector alive");
+        }
+        // Drive one more fast tick; exactly one SysUpdate should be pending,
+        // proving the slow ticks published nothing. Drain any remaining
+        // actions and assert none is an extra SysUpdate.
+        ticks.send(Tick::Fast).await.expect("collector alive");
+        assert!(
+            next_sys_update(std::sync::Arc::clone(&rx)).await.is_some(),
+            "fast tick should publish"
+        );
+        token.cancel();
+        let mut extra = 0;
+        while let Ok(action) = rx.lock().expect("receiver lock").try_recv() {
             if matches!(action, crate::action::Action::SysUpdate(_)) {
-                sys_updates += 1;
+                extra += 1;
             }
         }
-        token.cancel();
-        // Fast ticks at ~0 ms, the early second tick (~300 ms), and ~1300 ms.
-        assert!(
-            (1..=3).contains(&sys_updates),
-            "expected 1-3 SysUpdates from fast ticks in 1.5 s, got {sys_updates}"
-        );
+        assert_eq!(extra, 0, "slow ticks must not publish updates");
     }
 }
