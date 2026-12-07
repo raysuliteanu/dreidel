@@ -1037,8 +1037,26 @@ mod tests {
         let token = tokio_util::sync::CancellationToken::new();
         spawn_collector(tx, token.child_token(), 10_000, 60_000);
 
+        // Initialization and the first collection can be slow on a loaded CI
+        // runner. Measure the early-second-tick window from the first update,
+        // not from before the collector thread has finished starting up.
+        let first_update = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                match rx.recv().await {
+                    Some(crate::action::Action::SysUpdate(_)) => break true,
+                    Some(_) => {}
+                    None => break false,
+                }
+            }
+        })
+        .await;
+        assert!(
+            matches!(first_update, Ok(true)),
+            "collector should publish an initial SysUpdate"
+        );
+
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(1500);
-        let mut sys_updates = 0;
+        let mut sys_updates = 1;
         while let Ok(Some(action)) = tokio::time::timeout_at(deadline, rx.recv()).await {
             if matches!(action, crate::action::Action::SysUpdate(_)) {
                 sys_updates += 1;
@@ -1059,8 +1077,25 @@ mod tests {
         let token = tokio_util::sync::CancellationToken::new();
         spawn_collector(tx, token.child_token(), 1000, 100);
 
+        // Wait for startup before measuring so slow initialization cannot
+        // consume the entire observation window.
+        let first_update = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                match rx.recv().await {
+                    Some(crate::action::Action::SysUpdate(_)) => break true,
+                    Some(_) => {}
+                    None => break false,
+                }
+            }
+        })
+        .await;
+        assert!(
+            matches!(first_update, Ok(true)),
+            "collector should publish an initial SysUpdate"
+        );
+
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(1500);
-        let mut sys_updates = 0;
+        let mut sys_updates = 1;
         while let Ok(Some(action)) = tokio::time::timeout_at(deadline, rx.recv()).await {
             if matches!(action, crate::action::Action::SysUpdate(_)) {
                 sys_updates += 1;
