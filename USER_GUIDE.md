@@ -379,8 +379,12 @@ width:
 
 | Mode     | Columns                                                   | When                                |
 | -------- | --------------------------------------------------------- | ----------------------------------- |
-| Normal   | PID · Name · CPU% · MEM% · Status                        | Width < 120 columns                 |
-| Extended | PID · User · PR · NI · VIRT · RES · SHR · S · %CPU · %MEM · TIME · Command | Width ≥ 120 columns or fullscreen |
+| Normal   | PID · UID · Name · CPU% · MEM · Status | Panel width < 120 columns (UID and Status are hidden in narrow panels) |
+| Extended | PID · UID · Name · PR · NI · VIRT · RES · SHR · S · %CPU · %MEM · TIME · Command | Panel width ≥ 120 columns |
+
+In extended view, **Name** shows the short program name even when the
+**Command** column is too narrow to show the executable at the end of a long
+path. Command shows the command line, including arguments, as space allows.
 
 <!-- screenshot:process_list:begin -->
 

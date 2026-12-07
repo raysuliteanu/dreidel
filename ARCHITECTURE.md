@@ -273,9 +273,10 @@ The process panel has an explicit `ProcessState` enum:
 - `KillError { message }` — error dialog if kill fails
 
 Sorting (`process/sort.rs`) and filtering (`process/filter.rs`) are in separate
-submodules. Sorting supports all visible columns; the set of visible columns changes
-between compact (< 120 cols) and wide layouts, and `is_wide_layout` is stored in the
-component so key handlers use the correct column order.
+submodules. The set of sortable columns changes between compact (< 120 cols) and
+wide layouts, and `is_wide_layout` is stored in the component so key handlers use
+the correct column order. In wide layouts, Name sorts by process name; Command
+shows the command line without adding a second name-sort target.
 
 ### `src/stats/`
 

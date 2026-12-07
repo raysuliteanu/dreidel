@@ -514,11 +514,12 @@ impl Component for ProcessComponent {
                     // on screen so the indicator always moves left-to-right.
                     // Normal view:   PID | User | Name | CPU% | MEM | Status
                     // Narrow view:   PID | Name | CPU% | MEM
-                    // Extended view: PID | User | PR | NI | VIRT | RES | SHR | S | %CPU | %MEM | TIME | Command
+                    // Extended view: PID | UID | Name | PR | NI | VIRT | RES | SHR | S | %CPU | %MEM | TIME
                     let cols: &[SortColumn] = if self.is_wide_layout {
                         &[
                             SortColumn::Pid,
                             SortColumn::User,
+                            SortColumn::Name,
                             SortColumn::Priority,
                             SortColumn::Nice,
                             SortColumn::Virt,
@@ -528,7 +529,6 @@ impl Component for ProcessComponent {
                             SortColumn::Cpu,
                             SortColumn::Mem,
                             SortColumn::Time,
-                            SortColumn::Name,
                         ]
                     } else if self.is_narrow_layout {
                         &[
@@ -1070,7 +1070,7 @@ impl ProcessComponent {
     }
 
     fn draw_fullscreen(&mut self, frame: &mut Frame, area: Rect) -> Result<()> {
-        // Column widths: PID(7) User(10) PR(4) NI(4) VIRT(10) RES(10) SHR(10) S(2) %CPU(6) %MEM(6) TIME(10) Command(Fill)
+        // Reserve space for the program name; the command takes the remaining width.
         let dir_sym = if self.sort_dir == SortDir::Desc {
             "▼"
         } else {
@@ -1082,22 +1082,23 @@ impl ProcessComponent {
         // Pair each header label with its SortColumn so the active column
         // gets the direction indicator automatically.
         let header_cells: Vec<_> = [
-            ("PID", SortColumn::Pid),
-            ("UID", SortColumn::User),
-            ("PR", SortColumn::Priority),
-            ("NI", SortColumn::Nice),
-            ("VIRT", SortColumn::Virt),
-            ("RES", SortColumn::Res),
-            ("SHR", SortColumn::Shr),
-            ("S", SortColumn::Status),
-            ("%CPU", SortColumn::Cpu),
-            ("%MEM", SortColumn::Mem),
-            ("TIME", SortColumn::Time),
-            ("Command", SortColumn::Name),
+            ("PID", Some(SortColumn::Pid)),
+            ("UID", Some(SortColumn::User)),
+            ("Name", Some(SortColumn::Name)),
+            ("PR", Some(SortColumn::Priority)),
+            ("NI", Some(SortColumn::Nice)),
+            ("VIRT", Some(SortColumn::Virt)),
+            ("RES", Some(SortColumn::Res)),
+            ("SHR", Some(SortColumn::Shr)),
+            ("S", Some(SortColumn::Status)),
+            ("%CPU", Some(SortColumn::Cpu)),
+            ("%MEM", Some(SortColumn::Mem)),
+            ("TIME", Some(SortColumn::Time)),
+            ("Command", None),
         ]
         .iter()
         .map(|(h, col)| {
-            let label = if *col == self.sort_col {
+            let label = if *col == Some(self.sort_col) {
                 format!("{h}{dir_sym}")
             } else {
                 h.to_string()
@@ -1110,6 +1111,7 @@ impl ProcessComponent {
         let widths = [
             Constraint::Length(7),
             Constraint::Length(10),
+            Constraint::Length(16),
             Constraint::Length(4),
             Constraint::Length(4),
             Constraint::Length(10),
@@ -1163,6 +1165,7 @@ impl ProcessComponent {
                 Row::new(vec![
                     p.pid.to_string(),
                     p.uid.map(|uid| uid.to_string()).unwrap_or_default(),
+                    p.name.clone(),
                     if p.is_thread {
                         dash.clone()
                     } else {
@@ -1638,6 +1641,53 @@ mod tests {
         );
     }
 
+    #[test]
+    fn extended_view_shows_name_separately_from_long_command() {
+        let mut snap = ProcSnapshot::stub();
+        let mut process = snap.processes.remove(0);
+        process.name = "firefox".into();
+        process.cmd = vec!["/some/very/long/path/to/firefox".into(), "--private".into()];
+        process.uid = Some(501);
+        process.priority = 15;
+        snap.processes = vec![process];
+
+        for width in [120, 140, 200] {
+            let mut comp = ProcessComponent::default();
+            comp.update(&Action::ProcUpdate(snap.clone().into()))
+                .expect("update");
+            let mut terminal = Terminal::new(TestBackend::new(width, 8)).expect("terminal");
+            terminal
+                .draw(|f| comp.draw(f, f.area()).expect("draw"))
+                .expect("render");
+            let rendered = format!("{}", terminal.backend());
+            let header = rendered
+                .lines()
+                .find(|line| line.contains("UID"))
+                .expect("header");
+            let row = rendered
+                .lines()
+                .find(|line| line.contains("501"))
+                .expect("process");
+            assert!(header.find("UID") < header.find("Name"), "{header}");
+            assert!(header.find("Name") < header.find("PR"), "{header}");
+            assert!(
+                row.contains("firefox"),
+                "name missing at width {width}: {row}"
+            );
+            assert!(
+                row.contains("/some/"),
+                "command missing at width {width}: {row}"
+            );
+            assert!(row.find("firefox") < row.find("/some/"), "{row}");
+            if width == 200 {
+                assert!(
+                    row.contains("/some/very/long/path/to/firefox --private"),
+                    "{row}"
+                );
+            }
+        }
+    }
+
     /// Narrow area (sidebar right-panel width) keeps the compact 5-column view.
     #[test]
     fn narrow_area_uses_normal_columns() {
@@ -1705,7 +1755,7 @@ mod tests {
     }
 
     /// Sort cycle in the extended view follows column left-to-right order:
-    /// PID → UID → PR → NI → VIRT → RES → SHR → S → %CPU → %MEM → TIME → Command → PID …
+    /// PID → UID → Name → PR → NI → VIRT → RES → SHR → S → %CPU → %MEM → TIME → PID …
     #[test]
     fn extended_view_sort_cycle_follows_column_order() {
         let mut comp = ProcessComponent::default();
@@ -1720,18 +1770,15 @@ mod tests {
             format!("{:?}", term.backend())
         };
 
-        // Start at default (Cpu, index 8 in the extended cycle).  Cycling
-        // forwards visits every column exactly once before wrapping back.
-        // Cycle order: Pid(0) UID(1) PR(2) NI(3) VIRT(4) RES(5) SHR(6)
-        //              S(7) %CPU(8) %MEM(9) TIME(10) Command(11)
+        // Start at CPU; visit every sortable column once before wrapping.
         let steps: &[(&str, &str)] = &[
             ("%CPU▼", "initial default"),
             ("%MEM▼", "Cpu→Mem"),
             ("TIME▼", "Mem→Time"),
-            ("Command▼", "Time→Name"),
-            ("PID▼", "Name→Pid"),
+            ("PID▼", "Time→Pid"),
             ("UID▼", "Pid→UID"),
-            ("PR▼", "UID→Priority"),
+            ("Name▼", "UID→Name"),
+            ("PR▼", "Name→Priority"),
             ("NI▼", "Priority→Nice"),
             ("VIRT▼", "Nice→Virt"),
             ("RES▼", "Virt→Res"),
