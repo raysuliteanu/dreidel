@@ -384,7 +384,8 @@ width:
 
 In extended view, **Name** shows the short program name even when the
 **Command** column is too narrow to show the executable at the end of a long
-path. Command shows the command line, including arguments, as space allows.
+path. Names use the theme's highlight color. Command shows the command line,
+including arguments, as space allows.
 
 <!-- screenshot:process_list:begin -->
 

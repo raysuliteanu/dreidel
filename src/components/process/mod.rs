@@ -1162,7 +1162,7 @@ impl ProcessComponent {
                     raw_cmd
                 };
                 let dash = "\u{2014}".to_string();
-                Row::new(vec![
+                let cells = vec![
                     p.pid.to_string(),
                     p.uid.map(|uid| uid.to_string()).unwrap_or_default(),
                     p.name.clone(),
@@ -1204,14 +1204,31 @@ impl ProcessComponent {
                     },
                     fmt_cpu_time(p.cpu_time_secs),
                     cmd,
-                ])
-                .style(Style::new().fg(cpu_color(p.cpu_pct, &self.palette)))
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(column, text)| {
+                    let cell = ratatui::widgets::Cell::from(text);
+                    if column == 2 {
+                        cell.style(Style::new().fg(self.palette.highlight))
+                    } else {
+                        cell
+                    }
+                });
+                let row_color = if self.table_state.selected() == Some(i) {
+                    self.palette.fg
+                } else {
+                    cpu_color(p.cpu_pct, &self.palette)
+                };
+                Row::new(cells).style(Style::new().fg(row_color))
             })
             .collect();
 
+        // Keep the name foreground visible on selected rows; their other cells
+        // get the usual selected foreground from row_color above.
         let table = Table::new(rows, widths)
             .header(header)
-            .row_highlight_style(Style::new().bg(self.palette.border).fg(self.palette.fg));
+            .row_highlight_style(Style::new().bg(self.palette.border));
 
         let mut state = TableState::default().with_selected(
             self.table_state
@@ -1639,6 +1656,47 @@ mod tests {
             !comp.is_fullscreen,
             "is_fullscreen flag must remain false — extended view triggered by width"
         );
+    }
+
+    #[test]
+    fn extended_name_color_respects_theme_and_selection() {
+        for palette in [ColorPalette::dark(), ColorPalette::light()] {
+            let mut comp = ProcessComponent {
+                palette: palette.clone(),
+                ..ProcessComponent::default()
+            };
+            let mut snap = ProcSnapshot::stub();
+            // Keep the selected process first and exercise CPU-based row coloring.
+            snap.processes[0].cpu_pct = 99.0;
+            snap.processes[3].cpu_pct = 85.0;
+            comp.update(&Action::ProcUpdate(snap.into()))
+                .expect("update");
+            let mut terminal = Terminal::new(TestBackend::new(160, 10)).expect("terminal");
+            terminal
+                .draw(|f| comp.draw(f, f.area()).expect("draw"))
+                .expect("render");
+            let buf = terminal.backend().buffer();
+            let row = |y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            };
+            let name_x = row(1).find("Name").expect("name header") as u16;
+            let command_x = row(1).find("Command").expect("command header") as u16;
+            let selected_y = (2..buf.area.height)
+                .find(|&y| row(y).contains("systemd"))
+                .expect("selected row");
+            let other_y = (2..buf.area.height)
+                .find(|&y| row(y).contains("firefox"))
+                .expect("other row");
+            assert_eq!(buf[(name_x, selected_y)].fg, palette.highlight);
+            assert_eq!(buf[(name_x, other_y)].fg, palette.highlight);
+            assert_eq!(buf[(name_x, selected_y)].bg, palette.border);
+            assert_eq!(buf[(1, selected_y)].fg, palette.fg);
+            assert_eq!(buf[(1, other_y)].fg, palette.warn);
+            assert_eq!(buf[(command_x, selected_y)].fg, palette.fg);
+            assert_eq!(buf[(command_x, other_y)].fg, palette.warn);
+        }
     }
 
     #[test]
