@@ -1,10 +1,8 @@
-# dreidel
+# <img src="docs/dreidel-icon.png" alt="" width="32" height="32"> dreidel
 
-<img src="docs/dreidel-icon.png" alt="Golden dreidel app icon" width="128" height="128">
-
-**A fast, keyboard-driven terminal system monitor for Linux and macOS that combines a
-clear dashboard layout with focused drill-down views for CPU, network, disk,
-and processes.**
+**A fast, keyboard-driven terminal system monitor for Linux and macOS that
+combines a clear dashboard layout with focused drill-down views for CPU,
+network, disk, and processes.**
 
 ![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)
 ![Language: Rust](https://img.shields.io/badge/language-Rust-orange)
