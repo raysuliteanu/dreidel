@@ -387,10 +387,10 @@ width:
 ```
 ╭ [P]rocesses ─────────────────────────────────────────────────────────────────────────────────────╮
 │PID     UID     Name                                                   CPU%▼   MEM      Status    │
-│12345   ray     firefox                                                18.4    3.2%     running   │
-│1       root    systemd                                                0.1     0.1%     sleeping  │
-│501     ray     bash                                                   0.1     0.0%     sleeping  │
-│500     root    sshd                                                   0.0     0.0%     sleeping  │
+│12345   1000    firefox                                                18.4    3.2%     running   │
+│1       0       systemd                                                0.1     0.1%     sleeping  │
+│501     1000    bash                                                   0.1     0.0%     sleeping  │
+│500     0       sshd                                                   0.0     0.0%     sleeping  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
@@ -410,6 +410,8 @@ by `ps`. The cell stays blank if neither lookup succeeds.
 Press `s` to cycle through sortable columns in left-to-right
 display order. The active sort column shows `▼` (descending) or
 `▲` (ascending) in the header. Press `S` to flip direction.
+UIDs sort numerically. Blank UIDs come first in ascending order and last
+in descending order.
 
 Default sort order is CPU% descending (configurable via
 `process.default_sort`).
@@ -433,10 +435,10 @@ To start in tree mode by default, set `show_tree = true` in the
 ```
 ╭ [P]rocesses [tree] ──────────────────────────────────────────────────────────────────────────────╮
 │PID     UID     Name                                                   CPU%▼   MEM      Status    │
-│1       root    systemd                                                0.1     0.1%     sleeping  │
-│12345   ray     ├── firefox                                            18.4    3.2%     running   │
-│500     root    └── sshd                                               0.0     0.0%     sleeping  │
-│501     ray         └── bash                                           0.1     0.0%     sleeping  │
+│1       0       systemd                                                0.1     0.1%     sleeping  │
+│12345   1000    ├── firefox                                            18.4    3.2%     running   │
+│500     0       └── sshd                                               0.0     0.0%     sleeping  │
+│501     1000        └── bash                                           0.1     0.0%     sleeping  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
@@ -482,7 +484,7 @@ Press `Enter` on any process to open a two-column detail inspector:
 │ CWD:      /home/ray                                                                              │
 │ ─────────────────────────────────────────────────────────────────────────────────────────────────│
 │ PID             12345                            PPID            1                               │
-│ User            ray                              Status          running                         │
+│ User            1000                             Status          running                         │
 │ Type            process                          Session         500                             │
 │ CPU             18.4%                            CPU time        2m 03s                          │
 │ User CPU        1m 40s                           Sys CPU         0m 23s                          │

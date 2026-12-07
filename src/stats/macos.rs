@@ -309,17 +309,17 @@ pub fn package_temp<'a>(sensors: impl IntoIterator<Item = (&'a str, Option<f32>)
         .map(|g| g.iter().sum::<f32>() / g.len() as f32)
 }
 
-fn fill_missing_uid(user: &mut String, pid: u32) {
-    if user.is_empty()
+fn fill_missing_uid(uid: &mut Option<u32>, pid: u32) {
+    if uid.is_none()
         && let Ok(pid) = i32::try_from(pid)
         && let Ok(info) = kproc_info(pid)
     {
-        *user = info.ruid.to_string();
+        *uid = Some(info.ruid);
     }
 }
 
 pub fn enrich_process_entry(entry: &mut ProcessEntry, pid: u32) {
-    fill_missing_uid(&mut entry.user, pid);
+    fill_missing_uid(&mut entry.uid, pid);
     let pid_i = pid as i32;
 
     // Task all info: nice, priority, tty from pbsd; threads, cpu times, faults,
@@ -373,8 +373,8 @@ pub fn enumerate_threads(sys: &System) -> Vec<ProcessEntry> {
         let Ok(tids) = listpidinfo::<ListThreads>(pid_i, hint) else {
             continue;
         };
-        let mut proc_user = p.user_id().map(|u| u.to_string()).unwrap_or_default();
-        fill_missing_uid(&mut proc_user, pid);
+        let mut uid = p.user_id().map(|uid| **uid);
+        fill_missing_uid(&mut uid, pid);
 
         // The first TID returned is the main thread; skip it to match Linux behaviour
         // where main-thread TID == PID and is excluded.
@@ -392,7 +392,7 @@ pub fn enumerate_threads(sys: &System) -> Vec<ProcessEntry> {
                 pid: tid as u32,
                 name: format!("[{proc_name}:{tid}]"),
                 cmd: Vec::new(),
-                user: proc_user.clone(),
+                uid,
                 cpu_pct: 0.0,
                 mem_bytes: 0,
                 mem_pct: 0.0,
@@ -448,9 +448,9 @@ mod tests {
             .processes
             .remove(0);
         entry.pid = 0;
-        entry.user.clear();
+        entry.uid = None;
         enrich_process_entry(&mut entry, 0);
-        assert_eq!(entry.user, "0");
+        assert_eq!(entry.uid, Some(0));
     }
 
     #[test]
@@ -458,10 +458,10 @@ mod tests {
         let mut entry = crate::stats::snapshots::ProcSnapshot::stub()
             .processes
             .remove(0);
-        entry.user.clear();
+        entry.uid = None;
         enrich_process_entry(&mut entry, std::process::id());
         // SAFETY: getuid has no arguments or preconditions.
-        assert_eq!(entry.user, unsafe { libc::getuid() }.to_string());
+        assert_eq!(entry.uid, Some(unsafe { libc::getuid() }));
     }
 
     #[test]
@@ -469,13 +469,13 @@ mod tests {
         let mut entry = crate::stats::snapshots::ProcSnapshot::stub()
             .processes
             .remove(0);
-        entry.user = "12345".into();
+        entry.uid = Some(12345);
         enrich_process_entry(&mut entry, 0);
-        assert_eq!(entry.user, "12345");
+        assert_eq!(entry.uid, Some(12345));
 
-        entry.user.clear();
+        entry.uid = None;
         enrich_process_entry(&mut entry, i32::MAX as u32);
-        assert!(entry.user.is_empty());
+        assert_eq!(entry.uid, None);
     }
 
     #[test]

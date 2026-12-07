@@ -785,7 +785,11 @@ impl Component for ProcessComponent {
                         detail_kv("PPID", fmt_opt(p.parent_pid), &self.palette),
                     ),
                     (
-                        detail_kv("User", p.user.clone(), &self.palette),
+                        detail_kv(
+                            "User",
+                            p.uid.map(|uid| uid.to_string()).unwrap_or_default(),
+                            &self.palette,
+                        ),
                         detail_kv("Status", p.status.to_string(), &self.palette),
                     ),
                     (
@@ -1010,7 +1014,7 @@ impl ProcessComponent {
                 let dash = "—".to_string();
                 let mut cells = vec![
                     p.pid.to_string(),
-                    p.user.clone(),
+                    p.uid.map(|uid| uid.to_string()).unwrap_or_default(),
                     name,
                     if p.is_thread {
                         dash.clone()
@@ -1158,7 +1162,7 @@ impl ProcessComponent {
                 let dash = "\u{2014}".to_string();
                 Row::new(vec![
                     p.pid.to_string(),
-                    p.user.clone(),
+                    p.uid.map(|uid| uid.to_string()).unwrap_or_default(),
                     if p.is_thread {
                         dash.clone()
                     } else {

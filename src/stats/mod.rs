@@ -774,7 +774,7 @@ fn build_proc(sys: &System) -> ProcSnapshot {
                         .iter()
                         .map(|s| s.to_string_lossy().into_owned())
                         .collect(),
-                    user: p.user_id().map(|u| u.to_string()).unwrap_or_default(),
+                    uid: p.user_id().map(|uid| **uid),
                     cpu_pct: p.cpu_usage(),
                     mem_bytes: p.memory(),
                     mem_pct: if sys.total_memory() > 0 {
@@ -888,7 +888,7 @@ fn enumerate_threads(sys: &System) -> Vec<ProcessEntry> {
     for (sysinfo_pid, p) in sys.processes() {
         let pid = sysinfo_pid.as_u32();
         let proc_name = p.name().to_string_lossy();
-        let proc_user = p.user_id().map(|u| u.to_string()).unwrap_or_default();
+        let uid = p.user_id().map(|uid| **uid);
 
         let Ok(proc) = procfs::process::Process::new(pid as i32) else {
             continue;
@@ -917,7 +917,7 @@ fn enumerate_threads(sys: &System) -> Vec<ProcessEntry> {
                         pid: tid,
                         name: format!("[{proc_name}:{tid}]"),
                         cmd: Vec::new(),
-                        user: proc_user.clone(),
+                        uid,
                         cpu_pct: 0.0,
                         mem_bytes: 0,
                         mem_pct: 0.0,

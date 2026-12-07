@@ -106,7 +106,7 @@ fn make_entry(pid: u32, name: &str, parent: Option<u32>, is_thread: bool) -> Pro
         pid,
         name: name.to_string(),
         cmd: vec![format!("/usr/bin/{name}"), "--flag".into(), "arg".into()],
-        user: "benchuser".to_string(),
+        uid: Some(1000),
         cpu_pct: (pid % 100) as f32,
         mem_bytes: (pid as u64) * 1_000_000,
         mem_pct: (pid % 50) as f32 * 0.1,

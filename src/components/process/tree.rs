@@ -514,6 +514,35 @@ mod tests {
         assert_eq!(rows[2].entry.name, "zebra");
     }
 
+    #[test]
+    fn sort_by_uid_orders_tree_siblings_numerically() {
+        let procs = vec![
+            make_process(1, "init", None),
+            ProcessEntry {
+                uid: Some(501),
+                ..make_process(2, "a", Some(1))
+            },
+            ProcessEntry {
+                uid: Some(33),
+                ..make_process(3, "b", Some(1))
+            },
+        ];
+        let expanded = all_expanded(&procs);
+        for (dir, expected) in [
+            (SortDir::Asc, [Some(33), Some(501)]),
+            (SortDir::Desc, [Some(501), Some(33)]),
+        ] {
+            let rows = build_tree(
+                &procs,
+                SortColumn::User,
+                dir,
+                &ProcessFilter::None,
+                &expanded,
+            );
+            assert_eq!([rows[1].entry.uid, rows[2].entry.uid], expected);
+        }
+    }
+
     /// Regression: sysinfo on Linux exposes thread TIDs as top-level /proc
     /// entries.  If enumerate_threads processed one of those TID entries it
     /// would read /proc/[TID]/task/, which lists ALL sibling thread TIDs

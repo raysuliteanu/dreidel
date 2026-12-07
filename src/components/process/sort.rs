@@ -61,7 +61,7 @@ pub fn sort_processes(procs: &mut [ProcessEntry], col: SortColumn, dir: SortDir)
             SortColumn::Pid => a.pid.cmp(&b.pid),
             SortColumn::Name => a.name.cmp(&b.name),
             SortColumn::Status => a.status.to_string().cmp(&b.status.to_string()),
-            SortColumn::User => a.user.cmp(&b.user),
+            SortColumn::User => a.uid.cmp(&b.uid),
             SortColumn::Priority => a.priority.cmp(&b.priority),
             SortColumn::Nice => a.nice.cmp(&b.nice),
             SortColumn::Virt => a.virt_bytes.cmp(&b.virt_bytes),
@@ -123,6 +123,64 @@ mod tests {
         ];
         sort_processes(&mut procs, SortColumn::Cpu, SortDir::Desc);
         assert!(procs[0].cpu_pct >= procs[1].cpu_pct);
+    }
+
+    #[test]
+    fn sort_by_uid_uses_numeric_order_in_both_directions() {
+        let base = ProcSnapshot::stub().processes.remove(0);
+        let mut procs: Vec<_> = [Some(501), Some(33), Some(0), Some(1000), Some(33), Some(2)]
+            .iter()
+            .enumerate()
+            .map(|(pid, user)| ProcessEntry {
+                pid: pid as u32,
+                uid: *user,
+                ..base.clone()
+            })
+            .collect();
+
+        sort_processes(&mut procs, SortColumn::User, SortDir::Asc);
+        assert_eq!(
+            procs.iter().map(|p| p.uid).collect::<Vec<_>>(),
+            [Some(0), Some(2), Some(33), Some(33), Some(501), Some(1000)]
+        );
+        assert_eq!(
+            (procs[2].pid, procs[3].pid),
+            (1, 4),
+            "equal UIDs stay stable"
+        );
+
+        sort_processes(&mut procs, SortColumn::User, SortDir::Desc);
+        assert_eq!(
+            procs.iter().map(|p| p.uid).collect::<Vec<_>>(),
+            [Some(1000), Some(501), Some(33), Some(33), Some(2), Some(0)]
+        );
+        assert_eq!(
+            (procs[2].pid, procs[3].pid),
+            (1, 4),
+            "equal UIDs stay stable"
+        );
+    }
+
+    #[test]
+    fn sort_by_uid_handles_missing_values() {
+        let base = ProcSnapshot::stub().processes.remove(0);
+        let mut procs: Vec<_> = [Some(501), None, Some(0), Some(33)]
+            .into_iter()
+            .map(|uid| ProcessEntry {
+                uid,
+                ..base.clone()
+            })
+            .collect();
+        sort_processes(&mut procs, SortColumn::User, SortDir::Asc);
+        assert_eq!(
+            procs.iter().map(|p| p.uid).collect::<Vec<_>>(),
+            [None, Some(0), Some(33), Some(501)]
+        );
+        sort_processes(&mut procs, SortColumn::User, SortDir::Desc);
+        assert_eq!(
+            procs.iter().map(|p| p.uid).collect::<Vec<_>>(),
+            [Some(501), Some(33), Some(0), None]
+        );
     }
 
     #[test]
