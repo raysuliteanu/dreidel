@@ -369,7 +369,7 @@ impl Component for ProcessComponent {
         if is_kill_confirm {
             let pid = kill_pid;
             match key.code {
-                KeyCode::Tab | KeyCode::BackTab => {
+                KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right => {
                     if let ProcessState::KillConfirm { ok_focused, .. } = &mut self.state {
                         *ok_focused = !*ok_focused;
                     }
@@ -1920,44 +1920,40 @@ mod tests {
     }
 
     #[test]
-    fn kill_confirm_tab_cycles_focus() {
+    fn kill_confirm_navigation_keys_cycle_focus() {
         let mut comp = ProcessComponent {
             state: kill_confirm_state(42, "test", false),
             ..Default::default()
         };
-        // Tab: Cancel → OK
-        comp.handle_key_event(key_code(KeyCode::Tab)).unwrap();
-        assert!(
-            matches!(
-                comp.state,
-                ProcessState::KillConfirm {
-                    ok_focused: true,
-                    ..
-                }
-            ),
-            "Tab must move focus to OK"
-        );
-        // Tab again: OK → Cancel
-        comp.handle_key_event(key_code(KeyCode::Tab)).unwrap();
-        assert!(
-            matches!(
-                comp.state,
-                ProcessState::KillConfirm {
-                    ok_focused: false,
-                    ..
-                }
-            ),
-            "Second Tab must move focus back to Cancel"
-        );
-        // BackTab also cycles
-        comp.handle_key_event(key_code(KeyCode::BackTab)).unwrap();
-        assert!(matches!(
-            comp.state,
-            ProcessState::KillConfirm {
-                ok_focused: true,
-                ..
-            }
-        ));
+        for code in [
+            KeyCode::Tab,
+            KeyCode::BackTab,
+            KeyCode::Left,
+            KeyCode::Right,
+        ] {
+            comp.handle_key_event(key_code(code)).unwrap();
+            assert!(
+                matches!(
+                    comp.state,
+                    ProcessState::KillConfirm {
+                        ok_focused: true,
+                        ..
+                    }
+                ),
+                "{code:?} must move focus to OK"
+            );
+            comp.handle_key_event(key_code(code)).unwrap();
+            assert!(
+                matches!(
+                    comp.state,
+                    ProcessState::KillConfirm {
+                        ok_focused: false,
+                        ..
+                    }
+                ),
+                "Second {code:?} must move focus back to Cancel"
+            );
+        }
     }
 
     #[test]
