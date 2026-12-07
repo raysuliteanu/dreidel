@@ -184,8 +184,9 @@ for smooth resolution.
 - The label column on the right shows the current percentage for
   each core. On Linux, per-core temperatures are shown alongside
   the percentages when sensor data is available.
-- Up to 8 cores are visible in compact mode; use `↑`/`↓` or
-  `PageUp`/`PageDown` to scroll.
+- The number of visible cores depends on panel height. The default sidebar
+  gives CPU first claim on spare rows, with no eight-core cap. Use `↑`/`↓`
+  or `PageUp`/`PageDown` to scroll when not all cores fit.
 - In narrow panels the chart gives up detail to stay readable.
   First the legend drops the temperatures. When even the
   percentage legend would leave too little room for the graph, the
@@ -264,7 +265,7 @@ When a filter is active but not being edited the title shows
 
 The Network panel lists all interfaces with live RX/TX rates. An
 aggregate chart is shown at the top of the panel when there is
-enough vertical space.
+enough vertical space to show it without hiding any interfaces.
 
 **List view:**
 
@@ -589,6 +590,11 @@ config file.
 ### sidebar _(default)_
 
 Narrow left column (CPU, Net, Disk) beside a tall process list.
+When all four panels fit, the sidebar reserves each panel’s minimum height
+(Disk gets five rows, including its borders and table header). It uses the
+remaining rows for CPU cores and GPUs first, then Net interfaces, then Disk
+devices. Once they all fit, the Net chart gets room if possible and any
+further space goes to the CPU chart.
 
 ```
 ┌─────────────────────────────────────────────────────┐

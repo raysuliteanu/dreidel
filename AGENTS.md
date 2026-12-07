@@ -76,7 +76,8 @@ Every panel implements `src/components/mod.rs::Component`:
 
 ```rust
 fn set_focused(&mut self, focused: bool) {}          // called before every render
-fn preferred_height(&self) -> Option<u16> { None }   // compact layout hint
+fn preferred_height(&self) -> Option<u16> { None }   // layout hint
+fn sidebar_height(&self) -> Option<u16>              // compact sidebar data height
 fn handle_key_event(&mut self, key) -> Result<Option<Action>>
 fn update(&mut self, action: &Action) -> Result<Option<Action>>
 fn begin_overlay_render(&mut self) {}                // before the fullscreen overlay pass
@@ -84,7 +85,7 @@ fn draw(&mut self, frame: &mut Frame, area: Rect) -> Result<()>
 ```
 
 `App::render()` calls `set_focused` on all components before drawing and reads
-`preferred_height` to compute `LayoutHints` for the sidebar left-column split.
+`preferred_height` and `sidebar_height` to compute `LayoutHints`.
 The `draw` closure captures pre-computed values — components are not accessible
 inside `tui.draw(|frame| { ... })`.
 
@@ -92,9 +93,9 @@ inside `tui.draw(|frame| { ... })`.
 
 `layout.rs` maps `SlotId → (ComponentId, Rect)` via `LayoutPreset::compute(area,
 overrides, hints)`. The sidebar preset has 4 slots: `LeftTop`=CPU,
-`LeftBot`=Net, `LeftExtra`=Disk, `Right`=Process. `LayoutHints` carries a
-preferred height from CPU so that panel is tight to its content; Net/Disk split
-remaining height equally. `App::render_to` calls `fit_layout`, which drops
+`LeftBot`=Net, `LeftExtra`=Disk, `Right`=Process. The default left column
+reserves each panel’s minimum (five rows for Disk), then allocates extra data
+rows in CPU, Net, Disk order. `App::render_to` calls `fit_layout`, which drops
 panels (Disk, Net, Cpu, Process order; never the focused one) when their rects
 fall below `ComponentId::min_size()`.
 

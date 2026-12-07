@@ -272,6 +272,11 @@ pub(crate) fn panel_block(
         .border_style(Style::new().fg(border_color))
 }
 
+/// Height for a one-row header and one row per item, including borders.
+pub(crate) fn table_panel_height(items: usize) -> u16 {
+    u16::try_from(items.saturating_add(3)).unwrap_or(u16::MAX)
+}
+
 /// Core interface every TUI panel must implement.
 ///
 /// Default no-op implementations are provided so panels only override what
@@ -286,6 +291,12 @@ pub trait Component: std::fmt::Debug {
     /// has no preference and should fill available space.
     fn preferred_height(&self) -> Option<u16> {
         None
+    }
+
+    /// Rows needed to show all compact panel data in the sidebar, before
+    /// adding optional decoration such as the Net aggregate chart.
+    fn sidebar_height(&self) -> Option<u16> {
+        self.preferred_height()
     }
 
     fn handle_key_event(&mut self, _key: KeyEvent) -> Result<Option<crate::action::Action>> {

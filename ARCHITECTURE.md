@@ -120,9 +120,12 @@ The layout engine. `LayoutPreset` has four variants:
 - `Grid` — two equal columns, each split in two
 
 `LayoutPreset::compute(area, overrides, hints) → SlotMap` maps each `SlotId` to a
-`(ComponentId, Rect)` pair. `LayoutHints` carries preferred heights from components
-(e.g. CPU reports the exact rows it needs) so panels are tight to their content
-instead of using fixed percentages. `SlotOverrides` allows individual slots to be
+`(ComponentId, Rect)` pair. `LayoutHints` carries preferred heights from components.
+For the default Sidebar slots, the compact height hints reflect matching cores,
+interfaces, and devices (using the frozen compact filter behind fullscreen). The
+left column reserves each panel’s minimum, then allocates rows to CPU (including
+GPU rows), Net, and Disk in that order. Any surplus goes to the Net chart if it
+fits whole, then to the CPU chart. `SlotOverrides` allows individual slots to be
 reassigned to a different component via config.
 
 `fit_layout(preset, area, overrides, hints, visible, focused) → FitResult` is what
@@ -154,6 +157,7 @@ Every panel implements:
 ```rust
 fn set_focused(&mut self, focused: bool) {}          // called before every render
 fn preferred_height(&self) -> Option<u16> { None }   // layout hint
+fn sidebar_height(&self) -> Option<u16>              // compact sidebar data height
 fn handle_key_event(&mut self, key) -> Result<Option<Action>>
 fn update(&mut self, action: &Action) -> Result<Option<Action>>
 fn draw(&mut self, frame: &mut Frame, area: Rect) -> Result<()>

@@ -23,7 +23,7 @@ use crate::{
     components::{
         Component, FilterEvent, FilterInput, HISTORY_LEN, ListView, MIN_CHART_FLOOR, PAGE_SCROLL,
         chart::{HistoryChart, LegendEntry, legend_fits, visible_window, window_max},
-        fmt_bytes, fmt_rate, handle_detail_key, panel_block, truncate,
+        fmt_bytes, fmt_rate, handle_detail_key, panel_block, table_panel_height, truncate,
     },
     stats::snapshots::DiskSnapshot,
     theme::ColorPalette,
@@ -79,18 +79,21 @@ impl DiskComponent {
         self.filter.is_empty() || name.to_lowercase().contains(&self.filter)
     }
 
-    fn clamp_selection(&mut self) {
-        let filtered_len = self.latest.as_ref().map(|snap| {
-            if self.filter.is_empty() {
+    fn device_count(&self, filter: &str) -> Option<usize> {
+        self.latest.as_ref().map(|snap| {
+            if filter.is_empty() {
                 snap.devices.len()
             } else {
                 snap.devices
                     .iter()
-                    .filter(|d| d.name.to_lowercase().contains(&self.filter))
+                    .filter(|d| d.name.to_lowercase().contains(filter))
                     .count()
             }
-        });
-        match filtered_len {
+        })
+    }
+
+    fn clamp_selection(&mut self) {
+        match self.device_count(&self.filter) {
             None | Some(0) => self.list_state.select(None),
             Some(n) => {
                 let sel = self.list_state.selected().unwrap_or(0).min(n - 1);
@@ -124,6 +127,14 @@ impl Component for DiskComponent {
 
     fn begin_overlay_render(&mut self) {
         self.rendering_as_overlay = true;
+    }
+
+    fn sidebar_height(&self) -> Option<u16> {
+        let filter = self
+            .compact_snapshot
+            .as_ref()
+            .map_or(self.filter.as_str(), |snap| snap.filter.as_str());
+        self.device_count(filter).map(table_panel_height)
     }
 
     fn handle_key_event(&mut self, key: KeyEvent) -> Result<Option<Action>> {

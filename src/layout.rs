@@ -12,16 +12,48 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use strum::{Display, EnumString};
 
-use crate::components::ComponentId;
+use crate::components::{ComponentId, net::height_with_chart};
 
 /// Per-slot height hints supplied by the app so the layout engine can size
 /// panels tightly to their content rather than using fixed percentages.
 #[derive(Debug, Default, Clone)]
 pub struct LayoutHints {
-    /// Preferred height for the top-left slot (e.g. CPU in Sidebar).
+    /// Preferred height for the top-left slot (or the Dashboard CPU strip).
     pub left_top: Option<u16>,
     /// Preferred height for the top-right slot (e.g. CPU in Grid).
     pub right_top: Option<u16>,
+    /// Content heights for the default Sidebar slots.
+    pub sidebar: Option<SidebarHeights>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SidebarHeights {
+    pub cpu: u16,
+    pub net: u16,
+    pub disk: u16,
+}
+
+impl SidebarHeights {
+    fn split(self, area: Rect) -> [Rect; 3] {
+        use ComponentId::*;
+        let mut rows = [Cpu, Net, Disk].map(|id| id.min_size().1);
+        let mut spare = area.height.saturating_sub(rows.iter().sum());
+        for (rows, target) in rows.iter_mut().zip([self.cpu, self.net, self.disk]) {
+            let added = spare.min(target.saturating_sub(*rows));
+            *rows += added;
+            spare -= added;
+        }
+
+        // Add the chart only if it fits whole, after all data rows. Further
+        // space gives the CPU graph more resolution rather than padding tables.
+        let chart_rows = height_with_chart(rows[1]) - rows[1];
+        if spare >= chart_rows {
+            rows[1] += chart_rows;
+            spare -= chart_rows;
+        }
+        rows[0] += spare;
+        Layout::vertical(rows.map(Constraint::Length)).areas(area)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -248,7 +280,7 @@ impl LayoutPreset {
     pub fn compute(&self, area: Rect, overrides: &SlotOverrides, hints: &LayoutHints) -> SlotMap {
         let defaults = self.default_slots();
         let mut map = SlotMap::new();
-        for (slot_id, rect) in self.split_area(area, hints) {
+        for (slot_id, rect) in self.split_area(area, overrides, hints) {
             let component = overrides
                 .0
                 .get(&slot_id)
@@ -290,21 +322,27 @@ impl LayoutPreset {
         }
     }
 
-    fn split_area(&self, area: Rect, hints: &LayoutHints) -> Vec<(SlotId, Rect)> {
+    fn split_area(
+        &self,
+        area: Rect,
+        overrides: &SlotOverrides,
+        hints: &LayoutHints,
+    ) -> Vec<(SlotId, Rect)> {
         use SlotId::*;
         match self {
             Self::Sidebar => {
                 let cols = Layout::horizontal([Constraint::Percentage(35), Constraint::Fill(1)])
                     .split(area);
-                // Use preferred heights from components when available so the
-                // panels are tight to their content rather than percentage-based.
-                let top_constraint = hints
-                    .left_top
-                    .map(Constraint::Length)
-                    .unwrap_or(Constraint::Percentage(30));
-                let left =
+                let left = if let Some(heights) = hints.sidebar.filter(|_| overrides.0.is_empty()) {
+                    heights.split(cols[0])
+                } else {
+                    let top_constraint = hints
+                        .left_top
+                        .map(Constraint::Length)
+                        .unwrap_or(Constraint::Percentage(30));
                     Layout::vertical([top_constraint, Constraint::Fill(1), Constraint::Fill(1)])
-                        .split(cols[0]);
+                        .areas(cols[0])
+                };
                 vec![
                     (LeftTop, left[0]),
                     (LeftBot, left[1]),
@@ -435,7 +473,7 @@ mod tests {
         let area = Rect::new(0, 0, 200, 50);
         let hints = LayoutHints {
             left_top: Some(8),
-            right_top: None,
+            ..LayoutHints::default()
         };
         let map = LayoutPreset::Sidebar.compute(area, &SlotOverrides::default(), &hints);
         let cpu_rect = map
@@ -444,6 +482,26 @@ mod tests {
             .map(|(_, r)| r)
             .unwrap();
         assert_eq!(cpu_rect.height, 8);
+    }
+
+    #[test]
+    fn sidebar_allocates_data_rows_in_priority_order_before_the_chart() {
+        let hints = SidebarHeights {
+            cpu: 16,
+            net: 12,
+            disk: 9,
+        };
+        for (height, expected) in [
+            (24, [14, 5, 5]),
+            (29, [16, 8, 5]),
+            (35, [16, 12, 7]),
+            (40, [19, 12, 9]),
+            (42, [16, 17, 9]),
+            (50, [24, 17, 9]),
+        ] {
+            let rows = hints.split(Rect::new(0, 0, 70, height));
+            assert_eq!(rows.map(|rect| rect.height), expected, "{height} rows");
+        }
     }
 
     #[test]
@@ -471,8 +529,8 @@ mod tests {
     fn grid_preset_cpu_height_follows_hint() {
         let area = Rect::new(0, 0, 200, 50);
         let hints = LayoutHints {
-            left_top: None,
             right_top: Some(11),
+            ..LayoutHints::default()
         };
         let map = LayoutPreset::Grid.compute(area, &SlotOverrides::default(), &hints);
         let cpu_rect = map
@@ -488,7 +546,7 @@ mod tests {
         let area = Rect::new(0, 0, 200, 50);
         let hints = LayoutHints {
             left_top: Some(11),
-            right_top: None,
+            ..LayoutHints::default()
         };
         let map = LayoutPreset::Dashboard.compute(area, &SlotOverrides::default(), &hints);
         let cpu_rect = map

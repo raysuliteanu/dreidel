@@ -64,9 +64,9 @@ fn has_temps(snap: &CpuSnapshot) -> bool {
     }
 }
 
-/// Max cores shown in the compact sidebar slot; also the initial page-scroll
-/// step before the first render establishes the actual viewport height.
-const COMPACT_MAX_CORES: usize = 8;
+/// Core limit for the default height hint outside the sidebar, and initial
+/// page-scroll step before the first render establishes the viewport height.
+const DEFAULT_CORE_HINT: usize = 8;
 
 fn core_color(idx: usize) -> Color {
     SERIES_COLORS[idx % SERIES_COLORS.len()]
@@ -118,7 +118,7 @@ impl Default for CpuComponent {
             latest: None,
             per_core_history: Vec::new(),
             scroll_offset: 0,
-            page_scroll: COMPACT_MAX_CORES,
+            page_scroll: DEFAULT_CORE_HINT,
             state: CpuState::Normal,
             filter: String::new(),
             focused: false,
@@ -159,16 +159,25 @@ impl CpuComponent {
             .collect()
     }
 
-    /// Returns the *count* of matching cores without allocating a Vec.
-    /// Used by `preferred_height` to avoid a heap allocation on every layout pass.
-    fn filtered_cores_len(&self) -> usize {
+    /// Returns the count of matching cores without collecting their indices.
+    fn matching_core_count(&self, filter: &str) -> usize {
         let n = self.num_cores();
-        if self.filter.is_empty() {
+        if filter.is_empty() {
             return n;
         }
         (0..n)
-            .filter(|&i| format!("cpu{i}").contains(self.filter.as_str()))
+            .filter(|&i| format!("cpu{i}").contains(filter))
             .count()
+    }
+
+    fn compact_height(&self, max_cores: usize) -> u16 {
+        let filter = self
+            .compact_snapshot
+            .as_ref()
+            .map_or(self.filter.as_str(), |snap| snap.filter.as_str());
+        let cores = self.matching_core_count(filter).min(max_cores);
+        // Borders plus one row per matching core and per GPU.
+        u16::try_from(2 + cores + self.num_gpus()).unwrap_or(u16::MAX)
     }
 
     /// Clamp scroll_offset so the last visible row never exceeds the last
@@ -436,11 +445,11 @@ impl Component for CpuComponent {
     }
 
     fn preferred_height(&self) -> Option<u16> {
-        // 2 borders + one row per visible (filtered) core, capped at COMPACT_MAX_CORES,
-        // + one row per GPU. Use filtered_cores_len() to avoid allocating a Vec on
-        // every layout pass.
-        let cores = self.filtered_cores_len().min(COMPACT_MAX_CORES);
-        Some(2 + cores as u16 + self.num_gpus() as u16)
+        Some(self.compact_height(DEFAULT_CORE_HINT))
+    }
+
+    fn sidebar_height(&self) -> Option<u16> {
+        Some(self.compact_height(usize::MAX))
     }
 
     fn handle_key_event(&mut self, key: KeyEvent) -> Result<Option<Action>> {
@@ -471,7 +480,7 @@ impl Component for CpuComponent {
             }
             return Ok(Some(Action::Render));
         }
-        let n = self.filtered_cores_len();
+        let n = self.matching_core_count(&self.filter);
         match key.code {
             KeyCode::Up => {
                 self.scroll_offset = self.scroll_offset.saturating_sub(1);

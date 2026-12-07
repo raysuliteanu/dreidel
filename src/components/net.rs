@@ -23,7 +23,7 @@ use crate::{
     components::{
         Component, FilterEvent, FilterInput, HISTORY_LEN, ListView, MIN_CHART_FLOOR, PAGE_SCROLL,
         chart::{HistoryChart, LegendEntry, legend_fits, visible_window, window_max},
-        fmt_rate, fmt_rate_col, handle_detail_key, panel_block, truncate,
+        fmt_rate, fmt_rate_col, handle_detail_key, panel_block, table_panel_height, truncate,
     },
     stats::snapshots::NetSnapshot,
     theme::ColorPalette,
@@ -82,18 +82,21 @@ impl NetComponent {
         self.filter.is_empty() || name.to_lowercase().contains(&self.filter)
     }
 
-    fn clamp_selection(&mut self) {
-        let filtered_len = self.latest.as_ref().map(|snap| {
-            if self.filter.is_empty() {
+    fn interface_count(&self, filter: &str) -> Option<usize> {
+        self.latest.as_ref().map(|snap| {
+            if filter.is_empty() {
                 snap.interfaces.len()
             } else {
                 snap.interfaces
                     .iter()
-                    .filter(|i| i.name.to_lowercase().contains(&self.filter))
+                    .filter(|i| i.name.to_lowercase().contains(filter))
                     .count()
             }
-        });
-        match filtered_len {
+        })
+    }
+
+    fn clamp_selection(&mut self) {
+        match self.interface_count(&self.filter) {
             None | Some(0) => self.list_state.select(None),
             Some(n) => {
                 let sel = self.list_state.selected().unwrap_or(0).min(n - 1);
@@ -117,6 +120,15 @@ const COL_W: u16 = 12;
 
 /// Legend column: "TX " (3) + rate (9) = 12 inner + 1 border = 13 total.
 const NET_LEGEND_W: u16 = 13;
+const COMPACT_CHART_ROWS: u16 = 4;
+const COMPACT_CHART_SEPARATOR_ROWS: u16 = 1;
+
+pub(crate) fn height_with_chart(table_height: u16) -> u16 {
+    // Preserve the 11-row minimum for the chart, even if there are few interfaces.
+    table_height
+        .saturating_add(COMPACT_CHART_ROWS + COMPACT_CHART_SEPARATOR_ROWS)
+        .max(11)
+}
 
 /// Formats addresses for the list-view IP column: IPv4 first, then IPv6, space-separated.
 /// Returns `"-"` when both slices are empty.
@@ -159,6 +171,14 @@ impl Component for NetComponent {
 
     fn begin_overlay_render(&mut self) {
         self.rendering_as_overlay = true;
+    }
+
+    fn sidebar_height(&self) -> Option<u16> {
+        let filter = self
+            .compact_snapshot
+            .as_ref()
+            .map_or(self.filter.as_str(), |snap| snap.filter.as_str());
+        self.interface_count(filter).map(table_panel_height)
     }
 
     fn handle_key_event(&mut self, key: KeyEvent) -> Result<Option<Action>> {
@@ -432,28 +452,6 @@ impl NetComponent {
             (name_w, 0, false)
         };
 
-        // Chart (when tall enough) + separator + header row + list
-        let chart_h: u16 = if inner.height >= 9 { 4 } else { 0 };
-        let sep_h: u16 = if chart_h > 0 { 1 } else { 0 };
-        let layout = Layout::vertical([
-            Constraint::Length(chart_h),
-            Constraint::Length(sep_h),
-            Constraint::Length(1),
-            Constraint::Fill(1),
-        ])
-        .split(inner);
-        self.page_scroll = (layout[3].height as usize).saturating_sub(1).max(1);
-
-        if chart_h > 0 {
-            self.draw_compact_chart(frame, layout[0]);
-            frame.render_widget(
-                Block::default()
-                    .borders(Borders::TOP)
-                    .border_style(Style::new().fg(self.palette.border)),
-                layout[1],
-            );
-        }
-
         let accent_bold = Style::new()
             .fg(self.palette.accent)
             .add_modifier(Modifier::BOLD);
@@ -484,14 +482,11 @@ impl NetComponent {
                 accent_bold,
             ));
         }
-        frame.render_widget(Line::from(header_spans), layout[2]);
-
         let palette = &self.palette;
-        let filter = self.filter.to_lowercase();
         let items: Vec<ListItem> = snap
             .interfaces
             .iter()
-            .filter(|i| filter.is_empty() || i.name.to_lowercase().contains(&filter))
+            .filter(|i| self.name_matches(&i.name))
             .map(|iface| {
                 let mut spans = vec![
                     Span::styled(
@@ -547,10 +542,36 @@ impl NetComponent {
             })
             .collect();
 
+        // Don't let the chart displace table rows as the panel grows.
+        let show_chart = area.height >= height_with_chart(table_panel_height(items.len()));
+        let chart_h = if show_chart { COMPACT_CHART_ROWS } else { 0 };
+        let sep_h = if show_chart {
+            COMPACT_CHART_SEPARATOR_ROWS
+        } else {
+            0
+        };
+        let [chart, separator, header, list_area] = Layout::vertical([
+            Constraint::Length(chart_h),
+            Constraint::Length(sep_h),
+            Constraint::Length(1),
+            Constraint::Fill(1),
+        ])
+        .areas(inner);
+        self.page_scroll = (list_area.height as usize).saturating_sub(1).max(1);
+
+        if show_chart {
+            self.draw_compact_chart(frame, chart);
+            frame.render_widget(
+                Block::default()
+                    .borders(Borders::TOP)
+                    .border_style(Style::new().fg(self.palette.border)),
+                separator,
+            );
+        }
+        frame.render_widget(Line::from(header_spans), header);
         let list = List::new(items)
             .highlight_style(Style::new().bg(self.palette.border).fg(self.palette.fg));
-
-        frame.render_stateful_widget(list, layout[3], &mut self.list_state);
+        frame.render_stateful_widget(list, list_area, &mut self.list_state);
         Ok(())
     }
 
@@ -1173,12 +1194,12 @@ mod tests {
         comp.update(&Action::NetUpdate(snap)).unwrap();
         comp.list_state.select(Some(0));
 
-        // 48 total rows - 2 border - 4 chart - 1 separator - 1 header = 40.
+        // The chart would hide interfaces, so 48 rows minus borders and header leaves 45.
         let mut terminal = Terminal::new(TestBackend::new(100, 48)).unwrap();
         terminal.draw(|f| comp.draw(f, f.area()).unwrap()).unwrap();
 
         comp.handle_key_event(key(KeyCode::PageDown)).unwrap();
-        assert_eq!(comp.list_state.selected(), Some(39));
+        assert_eq!(comp.list_state.selected(), Some(44));
 
         comp.handle_key_event(key(KeyCode::PageUp)).unwrap();
         assert_eq!(comp.list_state.selected(), Some(0));
@@ -1193,15 +1214,15 @@ mod tests {
         comp.update(&Action::NetUpdate(snap)).unwrap();
         let mut terminal = Terminal::new(TestBackend::new(100, 48)).unwrap();
 
-        // Establish a 40-row viewport starting at row 11, with row 45 selected.
+        // Establish a 45-row viewport starting at row 6, with row 45 selected.
         comp.list_state.select(Some(50));
         terminal.draw(|f| comp.draw(f, f.area()).unwrap()).unwrap();
         comp.list_state.select(Some(45));
         terminal.draw(|f| comp.draw(f, f.area()).unwrap()).unwrap();
-        assert_eq!(comp.list_state.offset(), 11);
+        assert_eq!(comp.list_state.offset(), 6);
 
         comp.handle_key_event(key(KeyCode::Home)).unwrap();
-        assert_eq!(comp.list_state.selected(), Some(11));
+        assert_eq!(comp.list_state.selected(), Some(6));
 
         comp.handle_key_event(key(KeyCode::End)).unwrap();
         assert_eq!(comp.list_state.selected(), Some(50));

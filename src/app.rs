@@ -23,7 +23,8 @@ use crate::{
     components::{Component, ComponentId},
     config::Config,
     layout::{
-        LayoutHints, LayoutPreset, SlotOverrides, StatusBarPosition, fit_layout, split_status_bar,
+        LayoutHints, LayoutPreset, SidebarHeights, SlotOverrides, StatusBarPosition, fit_layout,
+        split_status_bar,
     },
     stats::spawn_collector,
     theme::ColorPalette,
@@ -491,14 +492,26 @@ impl App {
         let show_help = self.show_help;
         let loading = self.loading;
         let palette = self.palette.clone();
-        let cpu_height = self
-            .components
-            .iter()
-            .find(|(id, _)| *id == ComponentId::Cpu)
-            .and_then(|(_, c)| c.preferred_height());
+        let component = |id| {
+            self.components
+                .iter()
+                .find(|(cid, _)| *cid == id)
+                .map(|(_, c)| c.as_ref())
+        };
+        let cpu_height = component(ComponentId::Cpu).and_then(|c| c.preferred_height());
+        let sidebar =
+            (self.preset == LayoutPreset::Sidebar && self.visible.len() == 4).then(|| {
+                let height = |id| component(id).and_then(|c| c.sidebar_height()).unwrap_or(0);
+                SidebarHeights {
+                    cpu: height(ComponentId::Cpu),
+                    net: height(ComponentId::Net),
+                    disk: height(ComponentId::Disk),
+                }
+            });
         let hints = LayoutHints {
             left_top: cpu_height,
             right_top: cpu_height,
+            sidebar,
         };
 
         // Hide the status bar when it would leave fewer than MIN_TERMINAL rows
@@ -1015,6 +1028,53 @@ mod tests {
             let mut terminal = Terminal::new(TestBackend::new(w, h)).expect("terminal");
             app.render_to(&mut terminal).expect("render");
             assert_snapshot!(format!("{preset}_{w}x{h}"), terminal.backend());
+        }
+    }
+
+    #[test]
+    fn sidebar_gives_spare_disk_rows_to_cores_and_interfaces() {
+        let mut app = make_app();
+        app.status_pos = StatusBarPosition::Hidden;
+        feed_stubs(&mut app);
+
+        let mut cpu = CpuSnapshot::stub();
+        cpu.per_core.resize(14, 5.0);
+        cpu.gpus.push(crate::stats::snapshots::GpuInfo {
+            name: "Test GPU".into(),
+            usage: Some(7.0),
+            mem_used: None,
+            mem_total: None,
+        });
+        let iface = NetSnapshot::stub().interfaces.remove(0);
+        let net = NetSnapshot {
+            interfaces: (0..24)
+                .map(|i| crate::stats::snapshots::InterfaceSnapshot {
+                    name: format!("testnet{i:02}"),
+                    ..iface.clone()
+                })
+                .collect(),
+        };
+        for (_, comp) in &mut app.components {
+            comp.update(&Action::CpuUpdate(cpu.clone()))
+                .expect("CPU update");
+            comp.update(&Action::NetUpdate(net.clone()))
+                .expect("Net update");
+        }
+
+        // CPU needs 17 rows with the GPU, Disk keeps five, and Net gets the
+        // remainder. The chart only appears once it fits above all interfaces.
+        for (height, interfaces, chart) in [(33, 8, false), (49, 24, false), (54, 24, true)] {
+            let mut terminal = Terminal::new(TestBackend::new(200, height)).expect("terminal");
+            app.render_to(&mut terminal).expect("render");
+            let buf = terminal.backend().buffer();
+            let text = buffer_text(buf);
+            assert!(app.dropped_ids.is_empty(), "{height} rows");
+            assert!(text.contains("cpu13"), "last core missing at {height} rows");
+            assert!(text.contains("Test GPU"), "GPU missing at {height} rows");
+            assert_eq!(text.matches("testnet").count(), interfaces, "{height} rows");
+            assert_eq!(text.contains("│TX "), chart, "{height} rows");
+            assert!(row_text(buf, height - 5).contains("[D]ISK"));
+            assert!(text.contains("sda"));
         }
     }
 
