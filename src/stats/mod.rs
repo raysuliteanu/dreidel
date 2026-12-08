@@ -18,6 +18,8 @@ pub mod snapshots;
 pub use snapshots::*;
 
 #[cfg(target_os = "macos")]
+mod apfs;
+#[cfg(target_os = "macos")]
 mod macos;
 
 use crate::action::Action;
@@ -199,6 +201,11 @@ async fn run_collector(tx: Sender<Action>, token: CancellationToken, mut clock: 
         "collector init"
     );
 
+    #[cfg(target_os = "macos")]
+    let mut apfs_by_mount = apfs::ApfsByMount::new();
+    #[cfg(target_os = "macos")]
+    let mut apfs_refresh = Some(std::thread::spawn(apfs::collect));
+
     let mut last_disk_storage_refresh = std::time::Instant::now();
     // sysinfo's network and disk I/O counters are deltas since the previous
     // refresh; the UI shows them per second, so they are scaled by the
@@ -273,8 +280,28 @@ async fn run_collector(tx: Sender<Action>, token: CancellationToken, mut clock: 
         let t_sys = lap.split();
         nets.refresh(false);
         let t_nets = lap.split();
+        #[cfg(target_os = "macos")]
+        if apfs_refresh.as_ref().is_some_and(|job| job.is_finished())
+            && let Some(job) = apfs_refresh.take()
+        {
+            apfs_by_mount = match job.join() {
+                Ok(Ok(mounts)) => mounts,
+                Ok(Err(error)) => {
+                    debug!(%error, "APFS metadata unavailable");
+                    Default::default()
+                }
+                Err(_) => {
+                    warn!("APFS metadata worker panicked");
+                    Default::default()
+                }
+            };
+        }
         if last_disk_storage_refresh.elapsed() >= DISK_STORAGE_REFRESH {
             disks.refresh(false);
+            #[cfg(target_os = "macos")]
+            if apfs_refresh.is_none() {
+                apfs_refresh = Some(std::thread::spawn(apfs::collect));
+            }
             last_disk_storage_refresh = std::time::Instant::now();
         } else {
             // Per-disk refresh skips re-enumerating the volume list.
@@ -317,7 +344,12 @@ async fn run_collector(tx: Sender<Action>, token: CancellationToken, mut clock: 
             Action::CpuUpdate(cpu_snap),
             Action::MemUpdate(build_mem(&sys)),
             Action::NetUpdate(build_net(&nets, since_last_refresh)),
-            Action::DiskUpdate(build_disk(&disks, since_last_refresh)),
+            Action::DiskUpdate(build_disk(
+                &disks,
+                since_last_refresh,
+                #[cfg(target_os = "macos")]
+                &apfs_by_mount,
+            )),
             Action::ProcUpdate(proc_snap.into()),
         ];
         let t_build_rest = lap.split();
@@ -799,7 +831,11 @@ fn build_net(nets: &Networks, elapsed: std::time::Duration) -> NetSnapshot {
     }
 }
 
-fn build_disk(disks: &Disks, elapsed: std::time::Duration) -> DiskSnapshot {
+fn build_disk(
+    disks: &Disks,
+    elapsed: std::time::Duration,
+    #[cfg(target_os = "macos")] apfs_by_mount: &apfs::ApfsByMount,
+) -> DiskSnapshot {
     // sysinfo iterates mount points, so the same physical device can appear
     // multiple times (e.g. bind mounts). Keep only the first occurrence of
     // each device name so the UI doesn't show duplicates.
@@ -831,6 +867,12 @@ fn build_disk(disks: &Disks, elapsed: std::time::Duration) -> DiskSnapshot {
                     mount_point: d.mount_point().to_string_lossy().into_owned(),
                     is_removable: d.is_removable(),
                     is_read_only: d.is_read_only(),
+                    #[cfg(target_os = "macos")]
+                    apfs: apfs_by_mount
+                        .get(d.mount_point().to_string_lossy().as_ref())
+                        .cloned(),
+                    #[cfg(not(target_os = "macos"))]
+                    apfs: None,
                     total_space: d.total_space(),
                     available_space: d.available_space(),
                 }

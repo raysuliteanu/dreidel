@@ -385,6 +385,14 @@ iteration (sort `PMU tdie*` by numeric suffix, map proportionally into
 reads mean lowering `MACOS_TEMP_REFRESH` (each read is ~0.3% CPU at a 2 s refresh on
 an M4 Pro when done every 10 s, so expect several times that per refresh).
 
+On macOS, `stats/apfs.rs` joins `diskutil apfs list -plist` (container capacity
+and volume usage) with `diskutil list -plist` (mount paths, including mounted
+snapshots). A background worker refreshes this metadata on the disk-storage
+cadence without blocking regular sampling. Disk snapshots attach the matching
+container by mount path for detail rendering only; `sysinfo` still supplies the
+compact list and I/O counters. If metadata is unavailable the standard detail
+view still works.
+
 Process snapshots combine cross-platform `sysinfo` fields (name, cmdline, RSS,
 virtual memory, start/runtime, executable path, cwd, root, user/group IDs,
 session ID, and cumulative disk I/O bytes) with platform-specific fields.

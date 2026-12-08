@@ -370,6 +370,19 @@ read/write graph for the selected device, auto-entering fullscreen
 if needed. As with Network, the graph drops its legend when the
 panel is too narrow for both. Press `Esc` or `q` to return.
 
+The detail header's **Mount mode** describes the selected filesystem mount,
+not whether the physical disk is writable. On modern macOS, the APFS system
+snapshot mounted at `/` is read-only, while user data is stored on a separate
+writable Data volume, typically mounted at `/System/Volumes/Data`. A
+read-write mount does not guarantee write permission for every user or path.
+
+On macOS, APFS disk details include a volume list when metadata is available
+and the panel has enough room. It shows each volume’s space consumed and mount
+point, with Data volumes first. Container capacity and shared free space are
+shown once; they are not separate allocations for each volume. Use `↑` and `↓`
+to scroll when not all volumes fit. The compact disk list is unchanged, and the
+I/O graph still reports the selected disk’s counters, not per-volume I/O.
+
 ### 3.4 Process
 
 The Process panel is a live, sortable, filterable process table.

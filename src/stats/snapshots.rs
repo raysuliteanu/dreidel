@@ -275,8 +275,24 @@ pub struct DiskDeviceSnapshot {
     pub kind: String,
     pub is_removable: bool,
     pub is_read_only: bool,
+    pub apfs: Option<std::sync::Arc<ApfsContainerSnapshot>>,
     pub total_space: u64,
     pub available_space: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ApfsContainerSnapshot {
+    pub name: String,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+    pub volumes: Vec<ApfsVolumeSnapshot>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ApfsVolumeSnapshot {
+    pub name: String,
+    pub mount_point: Option<String>,
+    pub used_bytes: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -301,6 +317,7 @@ impl DiskSnapshot {
                 kind: "SSD".into(),
                 is_removable: false,
                 is_read_only: false,
+                apfs: None,
                 total_space: 500_107_862_016,
                 available_space: 275_059_200_000,
             }],

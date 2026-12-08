@@ -46,6 +46,7 @@ pub struct DiskComponent {
     /// Per-device ring buffers: (read_bytes_per_sec, write_bytes_per_sec).
     history: HashMap<String, (VecDeque<u64>, VecDeque<u64>)>,
     view: ListView,
+    apfs_offset: usize,
     /// Active name-substring filter (stored lowercase). Empty string = no filter.
     filter: String,
     focused: bool,
@@ -66,6 +67,7 @@ impl DiskComponent {
             page_scroll: PAGE_SCROLL,
             history: HashMap::new(),
             view: ListView::List,
+            apfs_offset: 0,
             filter: String::new(),
             focused: false,
             is_fullscreen: false,
@@ -139,7 +141,21 @@ impl Component for DiskComponent {
 
     fn handle_key_event(&mut self, key: KeyEvent) -> Result<Option<Action>> {
         match &self.view {
-            ListView::Detail { .. } => {
+            ListView::Detail { name } => {
+                if matches!(key.code, KeyCode::Up | KeyCode::Down)
+                    && self.latest.as_ref().is_some_and(|snap| {
+                        snap.devices
+                            .iter()
+                            .any(|d| &d.name == name && d.apfs.is_some())
+                    })
+                {
+                    self.apfs_offset = if key.code == KeyCode::Up {
+                        self.apfs_offset.saturating_sub(1)
+                    } else {
+                        self.apfs_offset.saturating_add(1)
+                    };
+                    return Ok(Some(Action::Render));
+                }
                 return Ok(Some(handle_detail_key(
                     key,
                     self.is_fullscreen,
@@ -234,6 +250,7 @@ impl Component for DiskComponent {
                         let idx = self.list_state.selected().unwrap_or(0);
                         if let Some(name) = filtered_names.get(idx) {
                             let name = name.clone();
+                            self.apfs_offset = 0;
                             self.view = ListView::Detail { name };
                             // Open the fullscreen modal unless already fullscreen.
                             let action = if !self.is_fullscreen {
@@ -523,8 +540,24 @@ impl DiskComponent {
         let stats_rows: u16 = if inner.height >= 12 { 4 } else { 0 };
         let sep_h: u16 = if stats_rows > 0 { 1 } else { 0 };
 
+        let dev = self
+            .latest
+            .as_ref()
+            .and_then(|snap| snap.devices.iter().find(|d| d.name == name));
+        let apfs = dev.and_then(|d| d.apfs.as_deref());
+        // Leave at least four rows for the graph, plus the separator and summary.
+        let volume_rows = apfs.map_or(0, |apfs| {
+            (usize::from(inner.height.saturating_sub(stats_rows + 7))).min(apfs.volumes.len())
+                as u16
+        });
+        let apfs_rows = if stats_rows > 0 && volume_rows > 0 {
+            volume_rows + 1
+        } else {
+            0
+        };
         let sections = Layout::vertical([
             Constraint::Length(stats_rows),
+            Constraint::Length(apfs_rows),
             Constraint::Length(sep_h),
             Constraint::Fill(1),
             Constraint::Length(1),
@@ -533,8 +566,7 @@ impl DiskComponent {
 
         // --- Stats header ---
         if stats_rows > 0
-            && let Some(snap) = self.latest.as_ref()
-            && let Some(dev) = snap.devices.iter().find(|d| d.name == name)
+            && let Some(dev) = dev
         {
             let dim = Style::new().fg(self.palette.dim);
             let val = Style::new().fg(self.palette.fg);
@@ -563,14 +595,21 @@ impl DiskComponent {
                 stat_lines[0],
             );
 
-            // Row 1: filesystem, read-only, removable
+            // Row 1: filesystem, mount mode, removable
             frame.render_widget(
                 Line::from(vec![
                     Span::styled(format!("{:<LW$}", "FS:"), dim),
                     Span::styled(format!("{:<VW$}", dev.file_system.clone()), val),
-                    Span::styled(format!("{:<LW$}", "RO:"), dim),
+                    Span::styled(format!("{:<LW$}", "Mount mode:"), dim),
                     Span::styled(
-                        format!("{:<VW$}", if dev.is_read_only { "yes" } else { "no" }),
+                        format!(
+                            "{:<VW$}",
+                            if dev.is_read_only {
+                                "read-only"
+                            } else {
+                                "read-write"
+                            }
+                        ),
                         val,
                     ),
                     Span::styled(format!("{:<LW$}", "Removable:"), dim),
@@ -604,13 +643,54 @@ impl DiskComponent {
             );
         }
 
+        if apfs_rows > 0
+            && let Some(apfs) = apfs
+        {
+            let area = sections[1];
+            let count = usize::from(volume_rows);
+            self.apfs_offset = self
+                .apfs_offset
+                .min(apfs.volumes.len().saturating_sub(count));
+            let start = self.apfs_offset;
+            let end = start + count;
+            let mut title = format!(
+                "APFS {}: {} total, {} shared free",
+                apfs.name,
+                fmt_bytes(apfs.total_bytes),
+                fmt_bytes(apfs.free_bytes),
+            );
+            if count < apfs.volumes.len() {
+                title.push_str(&format!("  ↑↓ {}–{end}/{}", start + 1, apfs.volumes.len()));
+            }
+            frame.render_widget(
+                Line::styled(title, Style::new().fg(self.palette.accent)),
+                Rect { height: 1, ..area },
+            );
+            for (i, volume) in apfs.volumes[start..end].iter().enumerate() {
+                let name = truncate(&volume.name, 16);
+                let mount = volume.mount_point.as_deref().unwrap_or("not mounted");
+                let row = format!(
+                    "{:>10} used  {name:<16}  {mount}",
+                    fmt_bytes(volume.used_bytes)
+                );
+                frame.render_widget(
+                    Line::from(row),
+                    Rect {
+                        y: area.y + 1 + i as u16,
+                        height: 1,
+                        ..area
+                    },
+                );
+            }
+        }
+
         // --- Separator ---
         if sep_h > 0 {
             frame.render_widget(
                 Block::default()
                     .borders(Borders::TOP)
                     .border_style(Style::new().fg(self.palette.border)),
-                sections[1],
+                sections[2],
             );
         }
 
@@ -620,12 +700,12 @@ impl DiskComponent {
             None => return Ok(()),
         };
 
-        let legend_w = if legend_fits(sections[2].width, DISK_LEGEND_W) {
+        let legend_w = if legend_fits(sections[3].width, DISK_LEGEND_W) {
             DISK_LEGEND_W
         } else {
             0
         };
-        let window = visible_window(sections[2].width, legend_w, HISTORY_LEN);
+        let window = visible_window(sections[3].width, legend_w, HISTORY_LEN);
         let y_max = window_max([read_hist, write_hist], window).max(MIN_CHART_FLOOR) as f64;
 
         let mut chart = HistoryChart::new(HISTORY_LEN)
@@ -657,7 +737,7 @@ impl DiskComponent {
                 )));
         }
 
-        frame.render_widget(chart, sections[2]);
+        frame.render_widget(chart, sections[3]);
 
         // --- Bottom summary line ---
         if let Some(snap) = &self.latest
@@ -676,7 +756,7 @@ impl DiskComponent {
                 ),
                 Span::styled("   Esc/q: back", Style::new().fg(self.palette.dim)),
             ]);
-            frame.render_widget(summary, sections[3]);
+            frame.render_widget(summary, sections[4]);
         }
 
         Ok(())
@@ -1190,6 +1270,81 @@ mod tests {
         let out = format!("{}", terminal.backend());
         assert!(out.contains(&fmt_rate(2_000)), "{out}");
         assert!(!out.contains("10.0 MB/s"), "{out}");
+    }
+
+    #[test]
+    fn detail_shows_mount_mode_for_read_only_and_writable_mounts() {
+        for (is_read_only, expected) in [(true, "read-only"), (false, "read-write")] {
+            let mut snap = DiskSnapshot::stub();
+            snap.devices[0].is_read_only = is_read_only;
+            let mut comp = DiskComponent::default();
+            comp.update(&Action::DiskUpdate(snap))
+                .expect("disk update should succeed");
+            comp.view = ListView::Detail { name: "sda".into() };
+            let mut terminal =
+                Terminal::new(TestBackend::new(90, 20)).expect("test terminal should be available");
+            terminal
+                .draw(|f| comp.draw(f, f.area()).expect("disk detail should render"))
+                .expect("terminal draw should succeed");
+            let row = rect_text(terminal.backend().buffer(), Rect::new(0, 2, 90, 1));
+            assert!(row.contains("Mount mode:"), "{row}");
+            assert!(row.contains(expected), "{row}");
+            assert!(row.contains("Removable:"), "{row}");
+        }
+    }
+
+    #[test]
+    fn apfs_volumes_scroll_in_detail_without_adding_compact_rows() {
+        use crate::stats::snapshots::{ApfsContainerSnapshot, ApfsVolumeSnapshot};
+
+        let mut snap = DiskSnapshot::stub();
+        snap.devices[0].apfs = Some(std::sync::Arc::new(ApfsContainerSnapshot {
+            name: "disk3".into(),
+            total_bytes: 1_000_000_000,
+            free_bytes: 600_000_000,
+            volumes: vec![
+                ApfsVolumeSnapshot {
+                    name: "Data".into(),
+                    mount_point: Some("/System/Volumes/Data".into()),
+                    used_bytes: 300_000_000,
+                },
+                ApfsVolumeSnapshot {
+                    name: "Preboot".into(),
+                    mount_point: None,
+                    used_bytes: 100_000_000,
+                },
+            ],
+        }));
+        let mut comp = DiskComponent::default();
+        comp.update(&Action::DiskUpdate(snap))
+            .expect("disk update should succeed");
+        assert_eq!(comp.device_count(""), Some(1));
+        let mut terminal =
+            Terminal::new(TestBackend::new(90, 14)).expect("test terminal should be available");
+        let mut render = |comp: &mut DiskComponent| {
+            terminal
+                .draw(|f| comp.draw(f, f.area()).expect("disk panel should render"))
+                .expect("terminal draw should succeed");
+            format!("{}", terminal.backend())
+        };
+        assert!(!render(&mut comp).contains("/System/Volumes/Data"));
+        comp.handle_key_event(key(KeyCode::Enter))
+            .expect("open disk detail");
+        let detail = render(&mut comp);
+        assert!(detail.contains("600.0 MB shared free"), "{detail}");
+        assert!(
+            detail.contains("300.0 MB used") && detail.contains("/System/Volumes/Data"),
+            "{detail}"
+        );
+        assert!(!detail.contains("Preboot"), "{detail}");
+        comp.handle_key_event(key(KeyCode::Down))
+            .expect("scroll APFS volumes");
+        let detail = render(&mut comp);
+        assert!(
+            detail.contains("Preboot") && detail.contains("not mounted"),
+            "{detail}"
+        );
+        assert!(detail.contains("Write: 102.4 KB/s"), "{detail}");
     }
 
     #[test]

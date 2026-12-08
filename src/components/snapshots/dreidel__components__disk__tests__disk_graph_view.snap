@@ -4,7 +4,7 @@ expression: terminal.backend()
 ---
 "╭ [I]ISK: sda ───────────────────────────────────────────────────────────────────────────╮"
 "│Mount:       /             Type:        SSD                                             │"
-"│FS:          ext4          RO:          no            Removable:   no                   │"
+"│FS:          ext4          Mount mode:  read-write    Removable:   no                   │"
 "│Total:       500.1 GB      Free:        275.1 GB      Used:        45.0%                │"
 "│Read total:  1.1 GB        Write total: 536.9 MB                                        │"
 "│────────────────────────────────────────────────────────────────────────────────────────│"
